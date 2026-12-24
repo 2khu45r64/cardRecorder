@@ -223,19 +223,17 @@ private int[] player3 = {1300, 792, 1890, 1025};
 
     private boolean isScreenshotEnabled = true;
 
-    public boolean isChange(int[] last,int[] current){
-        for (int i = 0; i < last.length; i++) {
-            if (current[i] != 0){
-                break;
-            }
+private int[] getNewCards(int[] last, int[] current) {
+    int[] result = new int[15];
+
+    for (int i = 1; i < 15; i++) {
+        if (current[i] > last[i]) {
+            result[i] = current[i] - last[i];
         }
-        for (int i = 0; i < last.length; i++) {
-            if (current[i] != last[i]){
-                return true;
-            }
-        }
-        return false;
     }
+
+    return result;
+}
     private Handler handler = new Handler();
     public void initScreenShot(){
         handler.removeCallbacksAndMessages(null);
@@ -302,17 +300,9 @@ private void startScreenShot() {
                     int[] matches3 = CardDetectionUtil.findMatches(
                             context, bitmap3, 0.85, false, ratio);
 
-                    if (isChange(player1Card, matches1)) {
-                        updateContent(matches1);
-                    }
-
-                    if (isChange(player2Card, matches2)) {
-                        updateContent(matches2);
-                    }
-
-                    if (isChange(player3Card, matches3)) {
-                        updateContent(matches3);
-                    }
+                  updateContent(getNewCards(player1Card, matches1));
+                  updateContent(getNewCards(player2Card, matches2));
+                  updateContent(getNewCards(player3Card, matches3));
 
                     player1Card = matches1;
                     player2Card = matches2;
@@ -352,30 +342,40 @@ private void startScreenShot() {
     /**
      * 更新玩家当前的出牌数，以及当前时间
      */
-    public void updatePlayerCard(){
-        StringBuilder s1 = new StringBuilder();
-        StringBuilder s2 = new StringBuilder();
-        for (int i = 1; i < 15; i++) {
-            if (player1Card[i] != 0){
-                for (int j = 0; j < player1Card[i]; j++) {
-                    s1.append(name[i]);
-                }
-            }
-            if (player2Card[i] != 0){
-                for (int j = 0; j < player2Card[i]; j++) {
-                    s2.append(name[i]);
-                }
-            }
+public void updatePlayerCard() {
+    StringBuilder s1 = new StringBuilder();
+    StringBuilder s2 = new StringBuilder();
+    StringBuilder s3 = new StringBuilder();
+
+    for (int i = 1; i < 15; i++) {
+        for (int j = 0; j < player1Card[i]; j++) {
+            s1.append(name[i]);
         }
-        if (s1.length()==0)s1.append("空");
-        if (s2.length()==0)s2.append("空");
-        TextView textView1 = floatView.findViewById(getResources().getIdentifier("player1", "id", getPackageName()));
-        textView1.setText(s1.toString());
-        TextView textView2 = floatView.findViewById(getResources().getIdentifier("player2", "id", getPackageName()));
-        textView2.setText(s2.toString());
-        TextView textView = floatView.findViewById(getResources().getIdentifier("textView", "id", getPackageName()));
-        textView.setText("时间" + (System.currentTimeMillis()/1000) % 100);
+
+        for (int j = 0; j < player2Card[i]; j++) {
+            s2.append(name[i]);
+        }
+
+        for (int j = 0; j < player3Card[i]; j++) {
+            s3.append(name[i]);
+        }
     }
+
+    if (s1.length() == 0) s1.append("空");
+    if (s2.length() == 0) s2.append("空");
+    if (s3.length() == 0) s3.append("空");
+
+    TextView textView1 = floatView.findViewById(R.id.player1);
+    TextView textView2 = floatView.findViewById(R.id.player2);
+    TextView textView3 = floatView.findViewById(R.id.player3);
+
+    textView1.setText("右侧：" + s1);
+    textView2.setText("左侧：" + s2);
+    textView3.setText("中间：" + s3);
+
+    TextView timeView = floatView.findViewById(R.id.textView);
+    timeView.setText("时间" + (System.currentTimeMillis() / 1000) % 100);
+}
     // 在需要停止截图的地方调用此方法
     private void stopScreenShot() {
         if(isScreenshotEnabled){
