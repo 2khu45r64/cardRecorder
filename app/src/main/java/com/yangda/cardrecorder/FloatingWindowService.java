@@ -45,10 +45,18 @@ public class FloatingWindowService extends Service {
     private int LAYOUT_TYPE;
     private WindowManager.LayoutParams floatWindowLayoutParam;
     private Context context;
-    private int[] cardCounts, player1Card, player2Card;
-    private int[] handCard = {245 , 900, 2800, 1050};
-    private int[] player1 = {1890, 321, 2664, 554};
-    private int[] player2 = {460, 321, 1300, 554};
+    private int[] cardCounts, player1Card, player2Card, player3Card;
+  // 自己的手牌：底部单行
+private int[] handCard = {245, 900, 2800, 1050};
+
+// 右侧玩家
+private int[] player1 = {1890, 321, 2664, 554};
+
+// 左侧玩家
+private int[] player2 = {460, 321, 1300, 554};
+
+// 中间玩家（初始估算坐标，后续需要校准）
+private int[] player3 = {1300, 792, 1890, 1025};
     private float ratio;//适配不同屏幕大小，需要缩放或扩大的比例
 
     private int time;
@@ -63,11 +71,12 @@ public class FloatingWindowService extends Service {
         mScreenWidth = metrics.widthPixels;
         mScreenHeight = ImageUtils.getHasVirtualKey(windowManager);
         ratio = mScreenHeight / 3200f;
-        for (int i = 0; i < handCard.length; i++) {
-            handCard[i] = (int)(handCard[i] * ratio);
-            player1[i] = (int)(player1[i] * ratio);
-            player2[i] = (int)(player2[i] * ratio);
-        }
+       for (int i = 0; i < handCard.length; i++) {
+    handCard[i] = (int)(handCard[i] * ratio);
+    player1[i] = (int)(player1[i] * ratio);
+    player2[i] = (int)(player2[i] * ratio);
+    player3[i] = (int)(player3[i] * ratio);
+}
         LayoutInflater inflater = (LayoutInflater) getBaseContext().getSystemService(LAYOUT_INFLATER_SERVICE);
         floatView = (ViewGroup) inflater.inflate(R.layout.floating_layout, null);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -236,6 +245,7 @@ public class FloatingWindowService extends Service {
         this.cardCounts = new int[15];
         this.player1Card = new int[15];
         this.player2Card = new int[15];
+        this.player3Card = new int[15];
         Arrays.fill(cardCounts,4);
         cardCounts[14] = 2;
         updatePlayerCard();
@@ -251,26 +261,80 @@ public class FloatingWindowService extends Service {
         }, 1000);
     }
 
-    private void startScreenShot() {
-        if (isScreenshotEnabled) {
-            handler.postDelayed(new Runnable() {
-                public void run() {
-                    Image image = mImageReader.acquireLatestImage();
-                    Bitmap bitmap = ImageUtils.imageToBitmap(image);
-                    Bitmap bitmap1 = ImageUtils.cropBitmap(bitmap, player1);
-                    Bitmap bitmap2 = ImageUtils.cropBitmap(bitmap, player2);
-                    int[] matches1 = CardDetectionUtil.findMatches(context, bitmap1, 0.85, false, ratio);
-                    int[] matches2 = CardDetectionUtil.findMatches(context, bitmap2, 0.85, false, ratio);
-                    if (isChange(player1Card, matches1))updateContent(matches1);
-                    if (isChange(player2Card, matches2))updateContent(matches2);
+private void startScreenShot() {
+    if (isScreenshotEnabled) {
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (!isScreenshotEnabled) return;
+
+                Image image = null;
+                Bitmap bitmap = null;
+                Bitmap bitmap1 = null;
+                Bitmap bitmap2 = null;
+                Bitmap bitmap3 = null;
+
+                try {
+                    image = mImageReader.acquireLatestImage();
+
+                    if (image == null) {
+                        startScreenShot();
+                        return;
+                    }
+
+                    bitmap = ImageUtils.imageToBitmap(image);
+
+                    if (bitmap == null) {
+                        startScreenShot();
+                        return;
+                    }
+
+                    bitmap1 = ImageUtils.cropBitmap(bitmap, player1);
+                    bitmap2 = ImageUtils.cropBitmap(bitmap, player2);
+                    bitmap3 = ImageUtils.cropBitmap(bitmap, player3);
+
+                    int[] matches1 = CardDetectionUtil.findMatches(
+                            context, bitmap1, 0.85, false, ratio);
+
+                    int[] matches2 = CardDetectionUtil.findMatches(
+                            context, bitmap2, 0.85, false, ratio);
+
+                    int[] matches3 = CardDetectionUtil.findMatches(
+                            context, bitmap3, 0.85, false, ratio);
+
+                    if (isChange(player1Card, matches1)) {
+                        updateContent(matches1);
+                    }
+
+                    if (isChange(player2Card, matches2)) {
+                        updateContent(matches2);
+                    }
+
+                    if (isChange(player3Card, matches3)) {
+                        updateContent(matches3);
+                    }
+
                     player1Card = matches1;
                     player2Card = matches2;
+                    player3Card = matches3;
+
                     updatePlayerCard();
-                    startScreenShot();
+
+                } catch (Exception e) {
+                    Log.e(TAG, "截图识别失败", e);
+
+                } finally {
+                    if (bitmap1 != null) bitmap1.recycle();
+                    if (bitmap2 != null) bitmap2.recycle();
+                    if (bitmap3 != null) bitmap3.recycle();
+                    if (bitmap != null) bitmap.recycle();
                 }
-            }, time);
-        }
+
+                startScreenShot();
+            }
+        }, time);
     }
+}
     String[] name = {" ","A","2","3","4","5","6","7","8","9","10","J","Q","K","王"};
 
     /**
