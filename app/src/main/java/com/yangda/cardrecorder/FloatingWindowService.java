@@ -235,61 +235,101 @@ private int[] getNewCards(int[] last, int[] current) {
     return result;
 }
     private Handler handler = new Handler();
-    public void initScreenShot(){
-        handler.removeCallbacksAndMessages(null);
-        isScreenshotEnabled = true;
-        TextView textView1 = floatView.findViewById(getResources().getIdentifier("stopButton", "id", getPackageName()));
-        textView1.setText("停止");
-        this.cardCounts = new int[15];
-        this.player1Card = new int[15];
-        this.player2Card = new int[15];
-        this.player3Card = new int[15];
-        Arrays.fill(cardCounts,4);
-        cardCounts[14] = 2;
-        updatePlayerCard();
-        handler.postDelayed(new Runnable() {
-            public void run() {
+       public void initScreenShot() {
+    handler.removeCallbacksAndMessages(null);
+    isScreenshotEnabled = true;
+
+    TextView textView1 = floatView.findViewById(
+            getResources().getIdentifier("stopButton", "id", getPackageName()));
+    textView1.setText("停止");
+
+    this.cardCounts = new int[15];
+    this.player1Card = new int[15];
+    this.player2Card = new int[15];
+    this.player3Card = new int[15];
+
+    Arrays.fill(cardCounts, 4);
+    cardCounts[14] = 2;
+
+    updatePlayerCard();
+
+    handler.postDelayed(new Runnable() {
+        @Override
+        public void run() {
+            if (!isScreenshotEnabled) return;
+
+            Bitmap bitmap = null;
+            Bitmap handBitmap = null;
+
+            try {
                 Image image = mImageReader.acquireLatestImage();
-                Bitmap bitmap = ImageUtils.imageToBitmap(image);
-                bitmap = ImageUtils.cropBitmap(bitmap, handCard);
-                int[] matches = CardDetectionUtil.findMatches(context, bitmap, 0.85, true, ratio);
+
+                if (image == null) {
+                    handler.postDelayed(this, 300);
+                    return;
+                }
+
+                bitmap = ImageUtils.imageToBitmap(image);
+
+                if (bitmap == null) {
+                    handler.postDelayed(this, 300);
+                    return;
+                }
+
+                handBitmap = ImageUtils.cropBitmap(bitmap, handCard);
+
+                if (handBitmap == null) {
+                    handler.postDelayed(this, 300);
+                    return;
+                }
+
+                int[] matches = CardDetectionUtil.findMatches(
+                        context, handBitmap, 0.85, true, ratio);
+
                 updateContent(matches);
-                startScreenShot();
+
+            } catch (Exception e) {
+                Log.e(TAG, "初始化手牌识别失败", e);
+
+            } finally {
+                if (handBitmap != null) handBitmap.recycle();
+                if (bitmap != null) bitmap.recycle();
             }
-        }, 1000);
-    }
+
+            startScreenShot();
+        }
+    }, 1000);
+}
 
 private void startScreenShot() {
-    if (isScreenshotEnabled) {
-        handler.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                if (!isScreenshotEnabled) return;
+    if (!isScreenshotEnabled) return;
 
-                Image image = null;
-                Bitmap bitmap = null;
-                Bitmap bitmap1 = null;
-                Bitmap bitmap2 = null;
-                Bitmap bitmap3 = null;
+    handler.postDelayed(new Runnable() {
+        @Override
+        public void run() {
+            if (!isScreenshotEnabled) return;
 
-                try {
-                    image = mImageReader.acquireLatestImage();
+            Bitmap bitmap = null;
+            Bitmap bitmap1 = null;
+            Bitmap bitmap2 = null;
+            Bitmap bitmap3 = null;
 
-                    if (image == null) {
-                        startScreenShot();
-                        return;
+            try {
+                if (mImageReader != null) {
+                    Image image = mImageReader.acquireLatestImage();
+
+                    if (image != null) {
+                        bitmap = ImageUtils.imageToBitmap(image);
                     }
+                }
 
-                    bitmap = ImageUtils.imageToBitmap(image);
-
-                    if (bitmap == null) {
-                        startScreenShot();
-                        return;
-                    }
-
+                if (bitmap != null) {
                     bitmap1 = ImageUtils.cropBitmap(bitmap, player1);
                     bitmap2 = ImageUtils.cropBitmap(bitmap, player2);
                     bitmap3 = ImageUtils.cropBitmap(bitmap, player3);
+                }
+
+                if (bitmap1 != null && bitmap2 != null && bitmap3 != null) {
 
                     int[] matches1 = CardDetectionUtil.findMatches(
                             context, bitmap1, 0.85, false, ratio);
@@ -300,30 +340,33 @@ private void startScreenShot() {
                     int[] matches3 = CardDetectionUtil.findMatches(
                             context, bitmap3, 0.85, false, ratio);
 
-                  updateContent(getNewCards(player1Card, matches1));
-                  updateContent(getNewCards(player2Card, matches2));
-                  updateContent(getNewCards(player3Card, matches3));
+                    updateContent(getNewCards(player1Card, matches1));
+                    updateContent(getNewCards(player2Card, matches2));
+                    updateContent(getNewCards(player3Card, matches3));
 
                     player1Card = matches1;
                     player2Card = matches2;
                     player3Card = matches3;
 
                     updatePlayerCard();
-
-                } catch (Exception e) {
-                    Log.e(TAG, "截图识别失败", e);
-
-                } finally {
-                    if (bitmap1 != null) bitmap1.recycle();
-                    if (bitmap2 != null) bitmap2.recycle();
-                    if (bitmap3 != null) bitmap3.recycle();
-                    if (bitmap != null) bitmap.recycle();
                 }
 
-                startScreenShot();
+            } catch (Exception e) {
+                Log.e(TAG, "截图识别失败", e);
+
+            } finally {
+                if (bitmap1 != null) bitmap1.recycle();
+                if (bitmap2 != null) bitmap2.recycle();
+                if (bitmap3 != null) bitmap3.recycle();
+                if (bitmap != null) bitmap.recycle();
+
+                // 安排下一次截图
+                if (isScreenshotEnabled) {
+                    startScreenShot();
+                }
             }
-        }, time);
-    }
+        }
+    }, time);
 }
     String[] name = {" ","A","2","3","4","5","6","7","8","9","10","J","Q","K","王"};
 
