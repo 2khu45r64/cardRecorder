@@ -77,7 +77,7 @@ public class FloatingWindowService extends Service {
         } else {
             LAYOUT_TYPE = WindowManager.LayoutParams.TYPE_TOAST;
         }
-        int overlayHeight = (int) (64 * getResources().getDisplayMetrics().density);
+        int overlayHeight = (int) (40 * getResources().getDisplayMetrics().density);
         floatWindowLayoutParam = new WindowManager.LayoutParams(mScreenWidth, overlayHeight, LAYOUT_TYPE, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
         floatWindowLayoutParam.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         floatWindowLayoutParam.x = 0;
@@ -198,7 +198,7 @@ public class FloatingWindowService extends Service {
         WindowManager windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         if (windowManager != null) {
             floatWindowLayoutParam.width = mScreenWidth;
-            floatWindowLayoutParam.height = (int) (64 * getResources().getDisplayMetrics().density);
+            floatWindowLayoutParam.height = (int) (40 * getResources().getDisplayMetrics().density);
             floatWindowLayoutParam.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
             windowManager.updateViewLayout(floatView, floatWindowLayoutParam);
         }
