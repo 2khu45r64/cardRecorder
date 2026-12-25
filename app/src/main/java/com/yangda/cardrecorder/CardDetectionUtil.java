@@ -96,9 +96,25 @@ public class CardDetectionUtil {
         for (int i = 1; i <= 15; i++) {
             String imageName = "point"+ i ; // 替换成你需要查找的图片名称
             int resourceId = context.getResources().getIdentifier(imageName, "drawable", context.getPackageName());
-            Bitmap smallBitmap = BitmapFactory.decodeResource(context.getResources(), resourceId);
-            smallBitmap = ImageUtils.setImgSize(smallBitmap, scale * ratio);
-            int num = matchImgNum(inputBitmap, smallBitmap, threshold);
+            Bitmap decodedBitmap = BitmapFactory.decodeResource(context.getResources(), resourceId);
+            if (decodedBitmap == null) {
+                continue;
+            }
+            Bitmap resizedBitmap = null;
+            int num;
+            try {
+                resizedBitmap = ImageUtils.setImgSize(decodedBitmap, scale * ratio);
+                Bitmap templateBitmap = resizedBitmap != null ? resizedBitmap : decodedBitmap;
+                num = matchImgNum(inputBitmap, templateBitmap, threshold);
+            } finally {
+                if (resizedBitmap != null && resizedBitmap != decodedBitmap
+                        && !resizedBitmap.isRecycled()) {
+                    resizedBitmap.recycle();
+                }
+                if (!decodedBitmap.isRecycled()) {
+                    decodedBitmap.recycle();
+                }
+            }
             if (i == 15){
                 //由于出牌区的王和手牌区的王不一样，所以需要重新识别一次
                 result[14] += num;
