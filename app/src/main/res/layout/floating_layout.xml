@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
+    android:layout_height="76dp"
     android:orientation="horizontal"
     android:gravity="center_vertical"
     android:padding="3dp"
@@ -44,7 +44,7 @@
         android:gravity="center"
         android:background="#5538404C">
 
-        <TextView android:id="@+id/textView1" style="@style/CardCountCell" android:text="A&#10;4" />
+        <TextView android:id="@+id/textView1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:textColor="#FFFFFFFF" android:textStyle="bold" android:textSize="11sp" android:background="#5538404C" android:text="A&#10;4" />
         <TextView android:id="@+id/textView2" style="@style/CardCountCell" android:text="2&#10;4" />
         <TextView android:id="@+id/textView3" style="@style/CardCountCell" android:text="3&#10;4" />
         <TextView android:id="@+id/textView4" style="@style/CardCountCell" android:text="4&#10;4" />
