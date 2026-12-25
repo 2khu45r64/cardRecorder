@@ -1,15 +1,15 @@
 package com.yangda.cardrecorder;
 
 /**
- * Mobile landscape reference layout.
+ * Maps the mobile-landscape reference layout to a captured screenshot.
  *
- * Reference image: 2048 x 921 pixels.
- * Coordinates are normalized to the reference image so they can be mapped
- * to the actual MediaProjection bitmap size.
+ * The reference frame is 2048x921. A uniform scale is used so cards do not
+ * become distorted when a device has a different aspect ratio. Any unused
+ * space is treated as centered letterboxing.
  *
- * NOTE: These are initial observation zones from one screenshot. They must
- * be validated against additional in-game frames before being treated as
- * final detection bounds.
+ * Player-play regions are deliberately wider than the initial observation
+ * boxes to tolerate moderate layout and card-position differences. The hand
+ * region remains separate and is not expanded into the played-card regions.
  */
 public final class ScreenRegionMapper {
 
@@ -24,18 +24,20 @@ public final class ScreenRegionMapper {
 
     // Bounds are [left, top, right, bottom] in reference-image pixels.
     private static final float[][] REFERENCE_REGIONS = {
-            {520f, 535f, 1330f, 770f},  // Own hand
-            {805f, 75f, 1045f, 260f},   // Top player's played cards
-            {345f, 220f, 585f, 405f},   // Left player's played cards
-            {1255f, 220f, 1500f, 405f}, // Right player's played cards
-            {805f, 340f, 1045f, 530f}   // Own played cards
+            {520f, 535f, 1330f, 770f},   // Own hand
+            {775f, 55f, 1075f, 285f},    // Top player's played cards (expanded)
+            {305f, 190f, 635f, 435f},    // Left player's played cards (expanded)
+            {1215f, 190f, 1545f, 435f},  // Right player's played cards (expanded)
+            {755f, 315f, 1095f, 555f}    // Own played cards (expanded)
     };
 
     private ScreenRegionMapper() {
     }
 
     /**
-     * Maps a reference region to the actual screenshot dimensions.
+     * Maps a reference region into the actual screenshot dimensions.
+     * The reference frame is uniformly scaled and centered, preserving its
+     * aspect ratio instead of stretching coordinates independently.
      *
      * @param region one of HAND, TOP_PLAYER, LEFT_PLAYER, RIGHT_PLAYER,
      *               or SELF_PLAYED
@@ -49,14 +51,21 @@ public final class ScreenRegionMapper {
             return null;
         }
 
-        float scaleX = actualWidth / REFERENCE_WIDTH;
-        float scaleY = actualHeight / REFERENCE_HEIGHT;
+        float scale = Math.min(
+                actualWidth / REFERENCE_WIDTH,
+                actualHeight / REFERENCE_HEIGHT);
+        float offsetX = (actualWidth - REFERENCE_WIDTH * scale) / 2f;
+        float offsetY = (actualHeight - REFERENCE_HEIGHT * scale) / 2f;
         float[] source = REFERENCE_REGIONS[region];
 
-        int left = clamp(Math.round(source[0] * scaleX), 0, actualWidth - 1);
-        int top = clamp(Math.round(source[1] * scaleY), 0, actualHeight - 1);
-        int right = clamp(Math.round(source[2] * scaleX), left + 1, actualWidth);
-        int bottom = clamp(Math.round(source[3] * scaleY), top + 1, actualHeight);
+        int left = clamp(Math.round(offsetX + source[0] * scale),
+                0, actualWidth - 1);
+        int top = clamp(Math.round(offsetY + source[1] * scale),
+                0, actualHeight - 1);
+        int right = clamp(Math.round(offsetX + source[2] * scale),
+                left + 1, actualWidth);
+        int bottom = clamp(Math.round(offsetY + source[3] * scale),
+                top + 1, actualHeight);
 
         return new int[]{left, top, right, bottom};
     }
