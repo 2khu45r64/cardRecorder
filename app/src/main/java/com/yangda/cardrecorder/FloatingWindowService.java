@@ -22,6 +22,8 @@ import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
 import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Looper;
 import android.os.IBinder;
 import android.util.DisplayMetrics;
 import android.util.Log;
@@ -61,10 +63,16 @@ public class FloatingWindowService extends Service {
     private boolean overlayVisible = true;
 
     private int time;
+    private HandlerThread screenshotThread;
+    private Handler handler;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     @Override
     public void onCreate() {
         super.onCreate();
         this.context = this.getApplicationContext();
+        screenshotThread = new HandlerThread("CardRecorder-Recognition");
+        screenshotThread.start();
+        handler = new Handler(screenshotThread.getLooper());
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         DisplayMetrics metrics = new DisplayMetrics();
         windowManager.getDefaultDisplay().getMetrics(metrics);
@@ -139,7 +147,7 @@ public class FloatingWindowService extends Service {
         hiddenToggle.setGravity(Gravity.CENTER);
         hiddenToggle.setBackgroundColor(0xE6337DCE);
         hiddenToggle.setClickable(true);
-        int size = (int) (40 * getResources().getDisplayMetrics().density);
+        int size = (int) (64 * getResources().getDisplayMetrics().density);
         hiddenToggleParams = new WindowManager.LayoutParams(
                 size, size, LAYOUT_TYPE,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
@@ -255,7 +263,7 @@ public class FloatingWindowService extends Service {
                 windowManager.updateViewLayout(floatView, floatWindowLayoutParam);
             }
             if (hiddenToggle != null && hiddenToggle.getParent() != null) {
-                int size = (int) (40 * getResources().getDisplayMetrics().density);
+                int size = (int) (64 * getResources().getDisplayMetrics().density);
                 hiddenToggleParams.width = size;
                 hiddenToggleParams.height = size;
                 windowManager.updateViewLayout(hiddenToggle, hiddenToggleParams);
@@ -320,7 +328,6 @@ private int[] getNewCards(int[] last, int[] current) {
 
     return result;
 }
-    private Handler handler = new Handler();
        public void initScreenShot() {
     handler.removeCallbacksAndMessages(null);
     isScreenshotEnabled = true;
@@ -529,6 +536,11 @@ private void startScreenShot() {
      * 更新玩家当前的出牌数，以及当前时间
      */
 public void updatePlayerCard() {
+    if (Looper.myLooper() != Looper.getMainLooper()) {
+        mainHandler.post(this::updatePlayerCard);
+        return;
+    }
+    if (floatView == null) return;
     StringBuilder s1 = new StringBuilder();
     StringBuilder s2 = new StringBuilder();
     StringBuilder s3 = new StringBuilder();
@@ -659,6 +671,11 @@ public void updatePlayerCard() {
     public void onDestroy() {
         isScreenshotEnabled = false;
         handler.removeCallbacksAndMessages(null);
+        mainHandler.removeCallbacksAndMessages(null);
+        if (screenshotThread != null) {
+            screenshotThread.quitSafely();
+            screenshotThread = null;
+        }
         if (mVirtualDisplay != null) {
             mVirtualDisplay.release();
             mVirtualDisplay = null;
@@ -691,6 +708,11 @@ public void updatePlayerCard() {
             } catch (Exception ignored) {
             }
             hiddenToggle = null;
+        }
+        try {
+            stopForeground(true);
+        } catch (Exception e) {
+            Log.w(TAG, "停止前台通知失败", e);
         }
         super.onDestroy();
     }
