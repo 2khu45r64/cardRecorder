@@ -251,7 +251,15 @@ public class FloatingWindowService extends Service {
             floatWindowLayoutParam.width = mScreenWidth;
             floatWindowLayoutParam.height = (int) (40 * getResources().getDisplayMetrics().density);
             floatWindowLayoutParam.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-            windowManager.updateViewLayout(floatView, floatWindowLayoutParam);
+            if (floatView != null && floatView.getParent() != null) {
+                windowManager.updateViewLayout(floatView, floatWindowLayoutParam);
+            }
+            if (hiddenToggle != null && hiddenToggle.getParent() != null) {
+                int size = (int) (40 * getResources().getDisplayMetrics().density);
+                hiddenToggleParams.width = size;
+                hiddenToggleParams.height = size;
+                windowManager.updateViewLayout(hiddenToggle, hiddenToggleParams);
+            }
         }
     }
 
