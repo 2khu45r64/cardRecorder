@@ -138,10 +138,15 @@ public class FloatingWindowService extends Service {
     @Override
     public int onStartCommand(final Intent intent, int flags, int startId) {
         createNotificationChannel();
+        if (intent == null) {
+            Log.e(TAG, "启动服务时没有收到授权 Intent");
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         int mResultCode = intent.getIntExtra("code", -1);
         Intent mResultData = intent.getParcelableExtra("data");
         mediaProjectionManager = (MediaProjectionManager)getSystemService(Context.MEDIA_PROJECTION_SERVICE);
-        if (intent == null || mResultCode != android.app.Activity.RESULT_OK || mResultData == null) {
+        if (mResultCode != android.app.Activity.RESULT_OK || mResultData == null) {
             Log.e(TAG, "MediaProjection 授权数据缺失，停止服务");
             stopSelf();
             return START_NOT_STICKY;
