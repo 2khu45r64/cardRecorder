@@ -56,6 +56,9 @@ public class FloatingWindowService extends Service {
     private List<CardMatchResult> player3Matches = new ArrayList<>();
     private List<CardMatchResult> selfPlayedMatches = new ArrayList<>();
     private MediaProjection.Callback projectionCallback;
+    private TextView hiddenToggle;
+    private WindowManager.LayoutParams hiddenToggleParams;
+    private boolean overlayVisible = true;
 
     private int time;
     @Override
@@ -85,6 +88,7 @@ public class FloatingWindowService extends Service {
         SharedPreferences sharedPreferences = getSharedPreferences("MySettings", Context.MODE_PRIVATE);
         time = sharedPreferences.getInt("time", 2000);
         windowManager.addView(floatView, floatWindowLayoutParam);
+        createHiddenToggle();
         //触摸移动悬浮框
         floatView.setOnTouchListener(new View.OnTouchListener() {
             final WindowManager.LayoutParams floatWindowLayoutUpdateParam = floatWindowLayoutParam;
@@ -108,6 +112,8 @@ public class FloatingWindowService extends Service {
             }
         });
 
+        Button toggleButton = floatView.findViewById(R.id.toggleButton);
+        toggleButton.setOnClickListener(v -> hideOverlay());
         Button startButton = floatView.findViewById(R.id.startButton);
         startButton.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -125,6 +131,51 @@ public class FloatingWindowService extends Service {
             }
         });
     }
+    private void createHiddenToggle() {
+        hiddenToggle = new TextView(this);
+        hiddenToggle.setText("显");
+        hiddenToggle.setTextColor(0xFFFFFFFF);
+        hiddenToggle.setTextSize(12);
+        hiddenToggle.setGravity(Gravity.CENTER);
+        hiddenToggle.setBackgroundColor(0xE6337DCE);
+        hiddenToggle.setClickable(true);
+        int size = (int) (40 * getResources().getDisplayMetrics().density);
+        hiddenToggleParams = new WindowManager.LayoutParams(
+                size, size, LAYOUT_TYPE,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.TRANSLUCENT);
+        hiddenToggleParams.gravity = Gravity.LEFT | Gravity.BOTTOM;
+        hiddenToggleParams.x = 0;
+        hiddenToggleParams.y = 0;
+        hiddenToggle.setOnClickListener(v -> showOverlay());
+    }
+
+    private void hideOverlay() {
+        if (!overlayVisible || floatView == null) return;
+        try {
+            windowManager.removeView(floatView);
+            overlayVisible = false;
+            if (hiddenToggle != null && hiddenToggle.getParent() == null) {
+                windowManager.addView(hiddenToggle, hiddenToggleParams);
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "隐藏悬浮窗失败", e);
+        }
+    }
+
+    private void showOverlay() {
+        if (overlayVisible || floatView == null) return;
+        try {
+            if (hiddenToggle != null && hiddenToggle.getParent() != null) {
+                windowManager.removeView(hiddenToggle);
+            }
+            windowManager.addView(floatView, floatWindowLayoutParam);
+            overlayVisible = true;
+        } catch (Exception e) {
+            Log.e(TAG, "显示悬浮窗失败", e);
+        }
+    }
+
     MediaProjectionManager mediaProjectionManager;
     MediaProjection mMediaProjection;
 
@@ -621,10 +672,17 @@ public void updatePlayerCard() {
         }
         if (floatView != null && windowManager != null) {
             try {
-                windowManager.removeView(floatView);
+                if (floatView.getParent() != null) windowManager.removeView(floatView);
             } catch (Exception ignored) {
             }
             floatView = null;
+        }
+        if (hiddenToggle != null && windowManager != null) {
+            try {
+                if (hiddenToggle.getParent() != null) windowManager.removeView(hiddenToggle);
+            } catch (Exception ignored) {
+            }
+            hiddenToggle = null;
         }
         super.onDestroy();
     }
