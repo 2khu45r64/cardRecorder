@@ -61,6 +61,8 @@ public class FloatingWindowService extends Service {
     private TextView hiddenToggle;
     private WindowManager.LayoutParams hiddenToggleParams;
     private boolean overlayVisible = true;
+    private int emptyFrameCount = 0;
+    private boolean firstFrameLogged = false;
 
     private int time;
     private HandlerThread screenshotThread;
@@ -257,7 +259,7 @@ public class FloatingWindowService extends Service {
         WindowManager windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         if (windowManager != null) {
             floatWindowLayoutParam.width = mScreenWidth;
-            floatWindowLayoutParam.height = (int) (40 * getResources().getDisplayMetrics().density);
+            floatWindowLayoutParam.height = (int) (48 * getResources().getDisplayMetrics().density);
             floatWindowLayoutParam.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
             if (floatView != null && floatView.getParent() != null) {
                 windowManager.updateViewLayout(floatView, floatWindowLayoutParam);
@@ -301,7 +303,7 @@ public class FloatingWindowService extends Service {
     private void createImageReader() {
         if (mImageReader != null)return;
         // 设置截屏的宽高
-        mImageReader = ImageReader.newInstance(mScreenWidth, mScreenHeight, PixelFormat.RGBA_8888, 1);
+        mImageReader = ImageReader.newInstance(mScreenWidth, mScreenHeight, PixelFormat.RGBA_8888, 2);
     }
 
     private VirtualDisplay mVirtualDisplay;
@@ -367,11 +369,22 @@ private int[] getNewCards(int[] last, int[] current) {
                 Image image = mImageReader.acquireLatestImage();
 
                 if (image == null) {
+                    emptyFrameCount++;
+                    if (emptyFrameCount == 1 || emptyFrameCount % 20 == 0) {
+                        Log.w(TAG, "初始化阶段暂未收到截图帧，累计空帧=" + emptyFrameCount);
+                    }
                     handler.postDelayed(this, 300);
                     return;
                 }
 
                 bitmap = ImageUtils.imageToBitmap(image);
+                if (bitmap != null) {
+                    emptyFrameCount = 0;
+                    if (!firstFrameLogged) {
+                        firstFrameLogged = true;
+                        Log.i(TAG, "首次收到屏幕帧：" + bitmap.getWidth() + "x" + bitmap.getHeight());
+                    }
+                }
 
                 if (bitmap == null) {
                     handler.postDelayed(this, 300);
@@ -437,6 +450,18 @@ private void startScreenShot() {
 
                     if (image != null) {
                         bitmap = ImageUtils.imageToBitmap(image);
+                        if (bitmap != null) {
+                            emptyFrameCount = 0;
+                            if (!firstFrameLogged) {
+                                firstFrameLogged = true;
+                                Log.i(TAG, "首次收到屏幕帧：" + bitmap.getWidth() + "x" + bitmap.getHeight());
+                            }
+                        }
+                    } else {
+                        emptyFrameCount++;
+                        if (emptyFrameCount == 1 || emptyFrameCount % 20 == 0) {
+                            Log.w(TAG, "识别循环暂未收到截图帧，累计空帧=" + emptyFrameCount);
+                        }
                     }
                 }
 
