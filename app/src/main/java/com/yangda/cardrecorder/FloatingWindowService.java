@@ -46,18 +46,8 @@ public class FloatingWindowService extends Service {
     private WindowManager.LayoutParams floatWindowLayoutParam;
     private Context context;
     private int[] cardCounts, player1Card, player2Card, player3Card;
-  // 自己的手牌：底部单行
-private int[] handCard = {245, 900, 2800, 1050};
-
-// 右侧玩家
-private int[] player1 = {1890, 321, 2664, 554};
-
-// 左侧玩家
-private int[] player2 = {460, 321, 1300, 554};
-
-// 中间玩家（初始估算坐标，后续需要校准）
-private int[] player3 = {1300, 792, 1890, 1025};
-    private float ratio;//适配不同屏幕大小，需要缩放或扩大的比例
+    // Template-size scale relative to the original 3200px-wide reference layout.
+    private float ratio;
 
     private int time;
     @Override
@@ -70,13 +60,8 @@ private int[] player3 = {1300, 792, 1890, 1025};
         mScreenDensity = metrics.densityDpi;
         mScreenWidth = metrics.widthPixels;
         mScreenHeight = ImageUtils.getHasVirtualKey(windowManager);
-        ratio = mScreenHeight / 3200f;
-       for (int i = 0; i < handCard.length; i++) {
-    handCard[i] = (int)(handCard[i] * ratio);
-    player1[i] = (int)(player1[i] * ratio);
-    player2[i] = (int)(player2[i] * ratio);
-    player3[i] = (int)(player3[i] * ratio);
-}
+        // The capture bitmap dimensions are authoritative. Region coordinates
+        // are mapped from the 2048x921 mobile reference frame for each frame.
         LayoutInflater inflater = (LayoutInflater) getBaseContext().getSystemService(LAYOUT_INFLATER_SERVICE);
         floatView = (ViewGroup) inflater.inflate(R.layout.floating_layout, null);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -276,7 +261,10 @@ private int[] getNewCards(int[] last, int[] current) {
                     return;
                 }
 
-                handBitmap = ImageUtils.cropBitmap(bitmap, handCard);
+                ratio = bitmap.getWidth() / 3200f;
+                int[] handRegion = ScreenRegionMapper.getRegion(
+                        ScreenRegionMapper.HAND, bitmap.getWidth(), bitmap.getHeight());
+                handBitmap = ImageUtils.cropBitmap(bitmap, handRegion);
 
                 if (handBitmap == null) {
                     handler.postDelayed(this, 300);
@@ -324,9 +312,16 @@ private void startScreenShot() {
                 }
 
                 if (bitmap != null) {
-                    bitmap1 = ImageUtils.cropBitmap(bitmap, player1);
-                    bitmap2 = ImageUtils.cropBitmap(bitmap, player2);
-                    bitmap3 = ImageUtils.cropBitmap(bitmap, player3);
+                    ratio = bitmap.getWidth() / 3200f;
+                    int[] rightRegion = ScreenRegionMapper.getRegion(
+                            ScreenRegionMapper.RIGHT_PLAYER, bitmap.getWidth(), bitmap.getHeight());
+                    int[] leftRegion = ScreenRegionMapper.getRegion(
+                            ScreenRegionMapper.LEFT_PLAYER, bitmap.getWidth(), bitmap.getHeight());
+                    int[] topRegion = ScreenRegionMapper.getRegion(
+                            ScreenRegionMapper.TOP_PLAYER, bitmap.getWidth(), bitmap.getHeight());
+                    bitmap1 = ImageUtils.cropBitmap(bitmap, rightRegion);
+                    bitmap2 = ImageUtils.cropBitmap(bitmap, leftRegion);
+                    bitmap3 = ImageUtils.cropBitmap(bitmap, topRegion);
                 }
 
                 if (bitmap1 != null && bitmap2 != null && bitmap3 != null) {
