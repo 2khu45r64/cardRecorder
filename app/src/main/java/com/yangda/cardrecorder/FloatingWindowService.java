@@ -460,6 +460,10 @@ public void updatePlayerCard() {
         for (CardMatchResult match : matches) {
             if (match == null || match.cardCode == null) continue;
             String code = match.cardCode;
+            if ("BJ".equals(code) || "RJ".equals(code)) {
+                counts[14]++;
+                continue;
+            }
             String rank = code.length() > 1 ? code.substring(1) : code;
             int index;
             switch (rank) {
