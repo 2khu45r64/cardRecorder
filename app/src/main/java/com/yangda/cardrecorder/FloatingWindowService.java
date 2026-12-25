@@ -88,7 +88,7 @@ public class FloatingWindowService extends Service {
         } else {
             LAYOUT_TYPE = WindowManager.LayoutParams.TYPE_TOAST;
         }
-        int overlayHeight = (int) (40 * getResources().getDisplayMetrics().density);
+        int overlayHeight = (int) (48 * getResources().getDisplayMetrics().density);
         floatWindowLayoutParam = new WindowManager.LayoutParams(mScreenWidth, overlayHeight, LAYOUT_TYPE, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
         floatWindowLayoutParam.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         floatWindowLayoutParam.x = 0;
