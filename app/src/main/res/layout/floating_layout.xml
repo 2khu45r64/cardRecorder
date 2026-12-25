@@ -28,7 +28,6 @@
             android:layout_height="34dp"
             android:minWidth="55dp"
             android:minHeight="0dp"
-            android:minHeight="0dp"
             android:text="停止"
             android:textSize="12sp" />
 
