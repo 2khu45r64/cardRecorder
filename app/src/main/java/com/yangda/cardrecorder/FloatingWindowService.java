@@ -513,10 +513,11 @@ public void updatePlayerCard() {
         if (own.length() > 0) selfText = own.toString();
     }
 
-    textView1.setText("右：" + s1);
-    textView2.setText("左：" + s2);
-    textView3.setText("上：" + s3);
-    textView4.setText("自己：" + selfText);
+    // Display order: self, next player (left seat), opposite player, previous player (right seat).
+    textView1.setText("自己：" + selfText);
+    textView2.setText("下家：" + s2);
+    textView3.setText("对家：" + s3);
+    textView4.setText("上家：" + s1);
 
     TextView statusView = floatView.findViewById(R.id.textView);
     statusView.setText(isScreenshotEnabled ? "●" : "○");
