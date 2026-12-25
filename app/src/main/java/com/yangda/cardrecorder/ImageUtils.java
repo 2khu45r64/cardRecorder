@@ -29,12 +29,19 @@ public class ImageUtils {
         // 整行的距离
         int rowStride = planes[0].getRowStride();
         int rowPadding = rowStride - pixelStride * width;
-        Bitmap bitmap = Bitmap.createBitmap(width + rowPadding / pixelStride, height, Bitmap.Config.ARGB_8888);
-        bitmap.copyPixelsFromBuffer(buffer);
-        bitmap = Bitmap.createBitmap(bitmap, 0, 0, width, height);
-
-        image.close();
-        return bitmap;
+        Bitmap paddedBitmap = Bitmap.createBitmap(
+                width + rowPadding / pixelStride, height, Bitmap.Config.ARGB_8888);
+        Bitmap result = null;
+        try {
+            paddedBitmap.copyPixelsFromBuffer(buffer);
+            result = Bitmap.createBitmap(paddedBitmap, 0, 0, width, height);
+            return result;
+        } finally {
+            if (result != paddedBitmap && !paddedBitmap.isRecycled()) {
+                paddedBitmap.recycle();
+            }
+            image.close();
+        }
     }
 
     /**
