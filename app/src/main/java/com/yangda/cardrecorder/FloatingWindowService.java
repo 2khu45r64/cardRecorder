@@ -75,8 +75,9 @@ public class FloatingWindowService extends Service {
         } else {
             LAYOUT_TYPE = WindowManager.LayoutParams.TYPE_TOAST;
         }
-        floatWindowLayoutParam = new WindowManager.LayoutParams(mScreenWidth, mScreenHeight / 10, LAYOUT_TYPE, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
-        floatWindowLayoutParam.gravity = Gravity.CENTER;
+        int overlayHeight = (int) (76 * getResources().getDisplayMetrics().density);
+        floatWindowLayoutParam = new WindowManager.LayoutParams(mScreenWidth, overlayHeight, LAYOUT_TYPE, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+        floatWindowLayoutParam.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         floatWindowLayoutParam.x = 0;
         floatWindowLayoutParam.y = 0;
         SharedPreferences sharedPreferences = getSharedPreferences("MySettings", Context.MODE_PRIVATE);
@@ -163,7 +164,8 @@ public class FloatingWindowService extends Service {
         WindowManager windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         if (windowManager != null) {
             floatWindowLayoutParam.width = mScreenWidth;
-            floatWindowLayoutParam.height = 200;
+            floatWindowLayoutParam.height = (int) (76 * getResources().getDisplayMetrics().density);
+            floatWindowLayoutParam.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
             windowManager.updateViewLayout(floatView, floatWindowLayoutParam);
         }
     }
