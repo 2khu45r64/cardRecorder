@@ -36,7 +36,9 @@ import android.widget.TextView;
 
 import androidx.annotation.Nullable;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 
 public class FloatingWindowService extends Service {
@@ -46,8 +48,12 @@ public class FloatingWindowService extends Service {
     private WindowManager.LayoutParams floatWindowLayoutParam;
     private Context context;
     private int[] cardCounts, player1Card, player2Card, player3Card;
-    // Template-size scale relative to the original 3200px-wide reference layout.
     private float ratio;
+    private CardTemplateRecognizer cardTemplateRecognizer;
+    private boolean fullCardTemplatesReady;
+    private List<CardMatchResult> player1Matches = new ArrayList<>();
+    private List<CardMatchResult> player2Matches = new ArrayList<>();
+    private List<CardMatchResult> player3Matches = new ArrayList<>();
 
     private int time;
     @Override
@@ -224,6 +230,14 @@ private int[] getNewCards(int[] last, int[] current) {
     handler.removeCallbacksAndMessages(null);
     isScreenshotEnabled = true;
 
+    if (cardTemplateRecognizer == null) {
+        cardTemplateRecognizer = new CardTemplateRecognizer(this);
+    }
+    fullCardTemplatesReady = cardTemplateRecognizer.loadTemplates();
+    Log.i(TAG, "牌面模板加载结果：" + fullCardTemplatesReady
+            + "，牌面数量=" + cardTemplateRecognizer.getCardCount()
+            + "，星标数量=" + cardTemplateRecognizer.getStarCount());
+
     TextView textView1 = floatView.findViewById(
             getResources().getIdentifier("stopButton", "id", getPackageName()));
     textView1.setText("停止");
@@ -271,9 +285,17 @@ private int[] getNewCards(int[] last, int[] current) {
                     return;
                 }
 
-                int[] matches = CardDetectionUtil.findMatches(
-                        context, handBitmap, 0.85, true, ratio);
-
+                int[] matches;
+                if (fullCardTemplatesReady) {
+                    List<CardMatchResult> detected = CardTemplateMatcher.recognize(
+                            handBitmap, cardTemplateRecognizer, 0.78);
+                    matches = toRankCounts(detected);
+                    Log.i(TAG, "手牌完整牌面模板识别：" + formatCards(detected));
+                } else {
+                    matches = CardDetectionUtil.findMatches(
+                            context, handBitmap, 0.85, true, ratio);
+                    Log.w(TAG, "54张牌模板未就绪，暂时使用旧版点数识别");
+                }
                 updateContent(matches);
 
             } catch (Exception e) {
@@ -326,14 +348,27 @@ private void startScreenShot() {
 
                 if (bitmap1 != null && bitmap2 != null && bitmap3 != null) {
 
-                    int[] matches1 = CardDetectionUtil.findMatches(
-                            context, bitmap1, 0.85, false, ratio);
-
-                    int[] matches2 = CardDetectionUtil.findMatches(
-                            context, bitmap2, 0.85, false, ratio);
-
-                    int[] matches3 = CardDetectionUtil.findMatches(
-                            context, bitmap3, 0.85, false, ratio);
+                    int[] matches1;
+                    int[] matches2;
+                    int[] matches3;
+                    if (fullCardTemplatesReady) {
+                        player1Matches = CardTemplateMatcher.recognize(
+                                bitmap1, cardTemplateRecognizer, 0.78);
+                        player2Matches = CardTemplateMatcher.recognize(
+                                bitmap2, cardTemplateRecognizer, 0.78);
+                        player3Matches = CardTemplateMatcher.recognize(
+                                bitmap3, cardTemplateRecognizer, 0.78);
+                        matches1 = toRankCounts(player1Matches);
+                        matches2 = toRankCounts(player2Matches);
+                        matches3 = toRankCounts(player3Matches);
+                    } else {
+                        matches1 = CardDetectionUtil.findMatches(
+                                context, bitmap1, 0.85, false, ratio);
+                        matches2 = CardDetectionUtil.findMatches(
+                                context, bitmap2, 0.85, false, ratio);
+                        matches3 = CardDetectionUtil.findMatches(
+                                context, bitmap3, 0.85, false, ratio);
+                    }
 
                     updateContent(getNewCards(player1Card, matches1));
                     updateContent(getNewCards(player2Card, matches2));
@@ -399,6 +434,11 @@ public void updatePlayerCard() {
         }
     }
 
+    if (fullCardTemplatesReady) {
+        s1 = new StringBuilder(formatCards(player1Matches));
+        s2 = new StringBuilder(formatCards(player2Matches));
+        s3 = new StringBuilder(formatCards(player3Matches));
+    }
     if (s1.length() == 0) s1.append("空");
     if (s2.length() == 0) s2.append("空");
     if (s3.length() == 0) s3.append("空");
@@ -414,6 +454,62 @@ public void updatePlayerCard() {
     TextView timeView = floatView.findViewById(R.id.textView);
     timeView.setText("时间" + (System.currentTimeMillis() / 1000) % 100);
 }
+    private int[] toRankCounts(List<CardMatchResult> matches) {
+        int[] counts = new int[15];
+        if (matches == null) return counts;
+        for (CardMatchResult match : matches) {
+            if (match == null || match.cardCode == null) continue;
+            String code = match.cardCode;
+            String rank = code.length() > 1 ? code.substring(1) : code;
+            int index;
+            switch (rank) {
+                case "A": index = 1; break;
+                case "2": index = 2; break;
+                case "3": index = 3; break;
+                case "4": index = 4; break;
+                case "5": index = 5; break;
+                case "6": index = 6; break;
+                case "7": index = 7; break;
+                case "8": index = 8; break;
+                case "9": index = 9; break;
+                case "10": index = 10; break;
+                case "J": index = 11; break;
+                case "Q": index = 12; break;
+                case "K": index = 13; break;
+                case "BJ":
+                case "RJ": index = 14; break;
+                default: index = 0; break;
+            }
+            if (index > 0) counts[index]++;
+        }
+        return counts;
+    }
+
+    private String formatCards(List<CardMatchResult> matches) {
+        if (matches == null || matches.isEmpty()) return "空";
+        StringBuilder result = new StringBuilder();
+        for (CardMatchResult match : matches) {
+            if (result.length() > 0) result.append(" ");
+            String code = match.cardCode;
+            if ("BJ".equals(code)) result.append("大王");
+            else if ("RJ".equals(code)) result.append("小王");
+            else {
+                String suit = code.substring(0, 1);
+                String rank = code.substring(1);
+                String symbol;
+                switch (suit) {
+                    case "C": symbol = "♣"; break;
+                    case "D": symbol = "♦"; break;
+                    case "H": symbol = "♥"; break;
+                    case "S": symbol = "♠"; break;
+                    default: symbol = suit; break;
+                }
+                result.append(symbol).append(rank);
+            }
+        }
+        return result.toString();
+    }
+
     // 在需要停止截图的地方调用此方法
     private void stopScreenShot() {
         if(isScreenshotEnabled){
