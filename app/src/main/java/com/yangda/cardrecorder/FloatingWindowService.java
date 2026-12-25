@@ -47,13 +47,15 @@ public class FloatingWindowService extends Service {
     private int LAYOUT_TYPE;
     private WindowManager.LayoutParams floatWindowLayoutParam;
     private Context context;
-    private int[] cardCounts, player1Card, player2Card, player3Card;
+    private int[] cardCounts, player1Card, player2Card, player3Card, selfPlayedCard;
     private float ratio;
     private CardTemplateRecognizer cardTemplateRecognizer;
     private boolean fullCardTemplatesReady;
     private List<CardMatchResult> player1Matches = new ArrayList<>();
     private List<CardMatchResult> player2Matches = new ArrayList<>();
     private List<CardMatchResult> player3Matches = new ArrayList<>();
+    private List<CardMatchResult> selfPlayedMatches = new ArrayList<>();
+    private MediaProjection.Callback projectionCallback;
 
     private int time;
     @Override
@@ -75,7 +77,7 @@ public class FloatingWindowService extends Service {
         } else {
             LAYOUT_TYPE = WindowManager.LayoutParams.TYPE_TOAST;
         }
-        int overlayHeight = (int) (76 * getResources().getDisplayMetrics().density);
+        int overlayHeight = (int) (48 * getResources().getDisplayMetrics().density);
         floatWindowLayoutParam = new WindowManager.LayoutParams(mScreenWidth, overlayHeight, LAYOUT_TYPE, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
         floatWindowLayoutParam.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         floatWindowLayoutParam.x = 0;
@@ -139,9 +141,36 @@ public class FloatingWindowService extends Service {
         int mResultCode = intent.getIntExtra("code", -1);
         Intent mResultData = intent.getParcelableExtra("data");
         mediaProjectionManager = (MediaProjectionManager)getSystemService(Context.MEDIA_PROJECTION_SERVICE);
-        mMediaProjection = mediaProjectionManager.getMediaProjection(mResultCode, Objects.requireNonNull(mResultData));
-        Log.e(TAG, "mMediaProjection created: " + mMediaProjection);
-        return super.onStartCommand(intent, flags, startId);
+        if (intent == null || mResultCode != android.app.Activity.RESULT_OK || mResultData == null) {
+            Log.e(TAG, "MediaProjection 授权数据缺失，停止服务");
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        mMediaProjection = mediaProjectionManager.getMediaProjection(mResultCode, mResultData);
+        if (mMediaProjection == null) {
+            Log.e(TAG, "MediaProjection 创建失败");
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        projectionCallback = new MediaProjection.Callback() {
+            @Override
+            public void onStop() {
+                Log.w(TAG, "MediaProjection 已停止");
+                isScreenshotEnabled = false;
+                handler.removeCallbacksAndMessages(null);
+                if (mVirtualDisplay != null) {
+                    mVirtualDisplay.release();
+                    mVirtualDisplay = null;
+                }
+                if (mImageReader != null) {
+                    mImageReader.close();
+                    mImageReader = null;
+                }
+            }
+        };
+        mMediaProjection.registerCallback(projectionCallback, handler);
+        Log.i(TAG, "MediaProjection created and callback registered");
+        return START_NOT_STICKY;
     }
 
     /**
@@ -164,7 +193,7 @@ public class FloatingWindowService extends Service {
         WindowManager windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         if (windowManager != null) {
             floatWindowLayoutParam.width = mScreenWidth;
-            floatWindowLayoutParam.height = (int) (76 * getResources().getDisplayMetrics().density);
+            floatWindowLayoutParam.height = (int) (48 * getResources().getDisplayMetrics().density);
             floatWindowLayoutParam.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
             windowManager.updateViewLayout(floatView, floatWindowLayoutParam);
         }
@@ -248,6 +277,7 @@ private int[] getNewCards(int[] last, int[] current) {
     this.player1Card = new int[15];
     this.player2Card = new int[15];
     this.player3Card = new int[15];
+    this.selfPlayedCard = new int[15];
 
     Arrays.fill(cardCounts, 4);
     cardCounts[14] = 2;
@@ -288,17 +318,20 @@ private int[] getNewCards(int[] last, int[] current) {
                 }
 
                 int[] matches;
+                String handDescription;
                 if (fullCardTemplatesReady) {
                     List<CardMatchResult> detected = CardTemplateMatcher.recognize(
                             handBitmap, cardTemplateRecognizer, 0.78);
                     matches = toRankCounts(detected);
-                    Log.i(TAG, "手牌完整牌面模板识别：" + formatCards(detected));
+                    handDescription = formatCards(detected);
                 } else {
                     matches = CardDetectionUtil.findMatches(
                             context, handBitmap, 0.85, true, ratio);
+                    handDescription = Arrays.toString(matches);
                     Log.w(TAG, "54张牌模板未就绪，暂时使用旧版点数识别");
                 }
-                updateContent(matches);
+                // Our remaining hand is not a played-card event.
+                Log.i(TAG, "当前手牌（不扣减剩余牌数）：" + handDescription);
 
             } catch (Exception e) {
                 Log.e(TAG, "初始化手牌识别失败", e);
@@ -325,6 +358,7 @@ private void startScreenShot() {
             Bitmap bitmap1 = null;
             Bitmap bitmap2 = null;
             Bitmap bitmap3 = null;
+            Bitmap bitmapSelf = null;
 
             try {
                 if (mImageReader != null) {
@@ -343,16 +377,20 @@ private void startScreenShot() {
                             ScreenRegionMapper.LEFT_PLAYER, bitmap.getWidth(), bitmap.getHeight());
                     int[] topRegion = ScreenRegionMapper.getRegion(
                             ScreenRegionMapper.TOP_PLAYER, bitmap.getWidth(), bitmap.getHeight());
+                    int[] selfRegion = ScreenRegionMapper.getRegion(
+                            ScreenRegionMapper.SELF_PLAYED, bitmap.getWidth(), bitmap.getHeight());
                     bitmap1 = ImageUtils.cropBitmap(bitmap, rightRegion);
                     bitmap2 = ImageUtils.cropBitmap(bitmap, leftRegion);
                     bitmap3 = ImageUtils.cropBitmap(bitmap, topRegion);
+                    bitmapSelf = ImageUtils.cropBitmap(bitmap, selfRegion);
                 }
 
-                if (bitmap1 != null && bitmap2 != null && bitmap3 != null) {
+                if (bitmap1 != null && bitmap2 != null && bitmap3 != null && bitmapSelf != null) {
 
                     int[] matches1;
                     int[] matches2;
                     int[] matches3;
+                    int[] matchesSelf;
                     if (fullCardTemplatesReady) {
                         player1Matches = CardTemplateMatcher.recognize(
                                 bitmap1, cardTemplateRecognizer, 0.78);
@@ -360,9 +398,12 @@ private void startScreenShot() {
                                 bitmap2, cardTemplateRecognizer, 0.78);
                         player3Matches = CardTemplateMatcher.recognize(
                                 bitmap3, cardTemplateRecognizer, 0.78);
+                        selfPlayedMatches = CardTemplateMatcher.recognize(
+                                bitmapSelf, cardTemplateRecognizer, 0.78);
                         matches1 = toRankCounts(player1Matches);
                         matches2 = toRankCounts(player2Matches);
                         matches3 = toRankCounts(player3Matches);
+                        matchesSelf = toRankCounts(selfPlayedMatches);
                     } else {
                         matches1 = CardDetectionUtil.findMatches(
                                 context, bitmap1, 0.85, false, ratio);
@@ -370,15 +411,19 @@ private void startScreenShot() {
                                 context, bitmap2, 0.85, false, ratio);
                         matches3 = CardDetectionUtil.findMatches(
                                 context, bitmap3, 0.85, false, ratio);
+                        matchesSelf = CardDetectionUtil.findMatches(
+                                context, bitmapSelf, 0.85, false, ratio);
                     }
 
                     updateContent(getNewCards(player1Card, matches1));
                     updateContent(getNewCards(player2Card, matches2));
                     updateContent(getNewCards(player3Card, matches3));
+                    updateContent(getNewCards(selfPlayedCard, matchesSelf));
 
                     player1Card = matches1;
                     player2Card = matches2;
                     player3Card = matches3;
+                    selfPlayedCard = matchesSelf;
 
                     updatePlayerCard();
                 }
@@ -390,6 +435,7 @@ private void startScreenShot() {
                 if (bitmap1 != null) bitmap1.recycle();
                 if (bitmap2 != null) bitmap2.recycle();
                 if (bitmap3 != null) bitmap3.recycle();
+                if (bitmapSelf != null) bitmapSelf.recycle();
                 if (bitmap != null) bitmap.recycle();
 
                 // 安排下一次截图
@@ -448,10 +494,23 @@ public void updatePlayerCard() {
     TextView textView1 = floatView.findViewById(R.id.player1);
     TextView textView2 = floatView.findViewById(R.id.player2);
     TextView textView3 = floatView.findViewById(R.id.player3);
+    TextView textView4 = floatView.findViewById(R.id.player4);
 
-    textView1.setText("右侧：" + s1);
-    textView2.setText("左侧：" + s2);
-    textView3.setText("中间：" + s3);
+    String selfText = "空";
+    if (fullCardTemplatesReady) {
+        selfText = formatCards(selfPlayedMatches);
+    } else {
+        StringBuilder own = new StringBuilder();
+        for (int i = 1; i < 15; i++) {
+            for (int j = 0; j < selfPlayedCard[i]; j++) own.append(name[i]);
+        }
+        if (own.length() > 0) selfText = own.toString();
+    }
+
+    textView1.setText("右：" + s1);
+    textView2.setText("左：" + s2);
+    textView3.setText("上：" + s3);
+    textView4.setText("自己：" + selfText);
 
     TextView timeView = floatView.findViewById(R.id.textView);
     timeView.setText("时间" + (System.currentTimeMillis() / 1000) % 100);
@@ -530,6 +589,39 @@ public void updatePlayerCard() {
             startScreenShot();
         }
     }
+    @Override
+    public void onDestroy() {
+        isScreenshotEnabled = false;
+        handler.removeCallbacksAndMessages(null);
+        if (mVirtualDisplay != null) {
+            mVirtualDisplay.release();
+            mVirtualDisplay = null;
+        }
+        if (mImageReader != null) {
+            mImageReader.close();
+            mImageReader = null;
+        }
+        if (mMediaProjection != null) {
+            try {
+                mMediaProjection.stop();
+            } catch (Exception ignored) {
+            }
+            mMediaProjection = null;
+        }
+        if (cardTemplateRecognizer != null) {
+            cardTemplateRecognizer.releaseTemplates();
+            cardTemplateRecognizer = null;
+        }
+        if (floatView != null && windowManager != null) {
+            try {
+                windowManager.removeView(floatView);
+            } catch (Exception ignored) {
+            }
+            floatView = null;
+        }
+        super.onDestroy();
+    }
+
     @Nullable
     @Override
     public IBinder onBind(Intent intent) {
