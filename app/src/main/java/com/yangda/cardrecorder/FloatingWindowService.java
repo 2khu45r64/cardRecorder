@@ -77,7 +77,7 @@ public class FloatingWindowService extends Service {
         } else {
             LAYOUT_TYPE = WindowManager.LayoutParams.TYPE_TOAST;
         }
-        int overlayHeight = (int) (48 * getResources().getDisplayMetrics().density);
+        int overlayHeight = (int) (64 * getResources().getDisplayMetrics().density);
         floatWindowLayoutParam = new WindowManager.LayoutParams(mScreenWidth, overlayHeight, LAYOUT_TYPE, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
         floatWindowLayoutParam.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         floatWindowLayoutParam.x = 0;
@@ -198,7 +198,7 @@ public class FloatingWindowService extends Service {
         WindowManager windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         if (windowManager != null) {
             floatWindowLayoutParam.width = mScreenWidth;
-            floatWindowLayoutParam.height = (int) (48 * getResources().getDisplayMetrics().density);
+            floatWindowLayoutParam.height = (int) (64 * getResources().getDisplayMetrics().density);
             floatWindowLayoutParam.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
             windowManager.updateViewLayout(floatView, floatWindowLayoutParam);
         }
@@ -458,10 +458,11 @@ private void startScreenShot() {
      * @param value
      */
     public void updateContent(int[] value){
+        // Keep the remaining-card calculation internally, but do not display
+        // the rank-count strip: the overlay is reserved for four player records.
         for (int i = 1; i < 15; i++) {
             cardCounts[i] -= value[i];
-            TextView textView = floatView.findViewById(getResources().getIdentifier("textView" + i, "id", getPackageName()));
-            textView.setText(name[i] + "\n" +cardCounts[i]);
+            if (cardCounts[i] < 0) cardCounts[i] = 0;
         }
     }
 
@@ -517,8 +518,8 @@ public void updatePlayerCard() {
     textView3.setText("上：" + s3);
     textView4.setText("自己：" + selfText);
 
-    TextView timeView = floatView.findViewById(R.id.textView);
-    timeView.setText("时间" + (System.currentTimeMillis() / 1000) % 100);
+    TextView statusView = floatView.findViewById(R.id.textView);
+    statusView.setText(isScreenshotEnabled ? "●" : "○");
 }
     private int[] toRankCounts(List<CardMatchResult> matches) {
         int[] counts = new int[15];
