@@ -55,6 +55,7 @@ public class FloatingWindowService extends Service {
     private final int[] fields = {R.id.player1, R.id.player2, R.id.player3, R.id.player4};
     private final TrumpSuit.State bid = new TrumpSuit.State();
     private TrumpSuit lastRenderedSuit;
+    private final DealDetector deals = new DealDetector();
     private final PlayTracker tracker = new PlayTracker();
     private volatile boolean destroyed;
     private boolean running;
@@ -149,10 +150,7 @@ public class FloatingWindowService extends Service {
         Button startButton = floatView.findViewById(R.id.startButton);
         floatView.findViewById(R.id.menuButton).setOnClickListener(v ->
                 setControls(floatView.findViewById(R.id.controls).getVisibility() != View.VISIBLE));
-        startButton.setOnClickListener(v -> {
-            if (!started) handler.post(() -> { if (!started) begin(true); });
-            else android.widget.Toast.makeText(this, "长按新局清空四家记录", android.widget.Toast.LENGTH_SHORT).show();
-        });
+        startButton.setOnClickListener(v -> handler.post(() -> begin(true)));
         startButton.setOnLongClickListener(v -> {
             handler.post(() -> begin(true));
             return true;
@@ -483,7 +481,9 @@ public class FloatingWindowService extends Service {
             return;
         }
         if (reset) {
-            tracker.reset();
+            if (started) tracker.manualReset();
+            else tracker.reset();
+            deals.reset();
             bid.reset();
             render();
         }
@@ -500,6 +500,7 @@ public class FloatingWindowService extends Service {
     }
 
     private void clearPending() {
+        deals.interrupt();
         tracker.clearPending();
         bid.observe(TrumpSuit.UNKNOWN);
     }
@@ -516,7 +517,7 @@ public class FloatingWindowService extends Service {
             indicator.setText(CardText.plainSuits("主" + suit.symbol));
             for (int i = 0; i < fields.length; i++) {
                 TextView field = floatView.findViewById(fields[i]);
-                field.setText(CardText.styled(labels[i] + snapshot[i],suit));
+                field.setText(CardText.styled(labels[i] + snapshot[i].replace(' ','\u2009'),suit));
             }
         });
     }
@@ -583,6 +584,10 @@ public class FloatingWindowService extends Service {
                 } else {
                     emptyFrameCount = 0;
                     frameNumber = (frameNumber + 1) % 1000;
+                    if (deals.observe(recognizer.hand(frame),tracker.longestHistory())) {
+                        tracker.newDeal();
+                        bid.reset();
+                    }
                     bid.observe(recognizer.bid(frame));
                     int count = 0;
                     String[] values = previewEnabled ? new String[seats.length] : null;

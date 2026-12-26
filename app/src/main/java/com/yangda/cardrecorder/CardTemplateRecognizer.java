@@ -118,6 +118,20 @@ final class CardTemplateRecognizer {
         return matcher.recognize(pixels,w,h,ScreenRegionMapper.scale(image.getWidth(),image.getHeight()));
     }
 
+    private final int[] handSample = new int[654*130];
+    private final byte[] handMask = new byte[654*130];
+
+    List<CardMatchResult> hand(Image frame) {
+        // Sample at half reference resolution. Hand glyphs are about 4/3
+        // the height of played glyphs. Never submit these to the play history.
+        sampleRegion(frame,ScreenRegionMapper.HAND,handSample,654,130);
+        for (int i=0; i<handMask.length; i++) {
+            int c=handSample[i];
+            handMask[i]=CardTemplateMatcher.ink(c>>16&255,c>>8&255,c&255);
+        }
+        return matcher.recognize(handMask,654,130,.67);
+    }
+
     TrumpSuit bid(Image frame) {
         return bid(frame,null,frame.getWidth(),frame.getHeight());
     }

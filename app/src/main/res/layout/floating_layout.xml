@@ -111,7 +111,7 @@
             android:layout_height="0dp"
             android:layout_weight="1"
             android:orientation="horizontal">
-            <TextView
+            <com.yangda.cardrecorder.RecordView
                 android:id="@+id/player1"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
@@ -121,13 +121,10 @@
                 android:includeFontPadding="false"
                 android:text="自己：等待识别"
                 android:textColor="#FFFFFFFF"
-                android:autoSizeTextType="uniform"
-                android:autoSizeMinTextSize="5dp"
-                android:autoSizeMaxTextSize="14dp"
-                android:autoSizeStepGranularity="1px"
+                android:textSize="11dp"
                 android:maxLines="1"
                 android:background="#5538404C" />
-            <TextView
+            <com.yangda.cardrecorder.RecordView
                 android:id="@+id/player2"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
@@ -137,10 +134,7 @@
                 android:includeFontPadding="false"
                 android:text="下家：等待识别"
                 android:textColor="#FFFFFFFF"
-                android:autoSizeTextType="uniform"
-                android:autoSizeMinTextSize="5dp"
-                android:autoSizeMaxTextSize="14dp"
-                android:autoSizeStepGranularity="1px"
+                android:textSize="11dp"
                 android:maxLines="1"
                 android:background="#4438404C" />
         </LinearLayout>
@@ -149,7 +143,7 @@
             android:layout_height="0dp"
             android:layout_weight="1"
             android:orientation="horizontal">
-            <TextView
+            <com.yangda.cardrecorder.RecordView
                 android:id="@+id/player3"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
@@ -159,13 +153,10 @@
                 android:includeFontPadding="false"
                 android:text="对家：等待识别"
                 android:textColor="#FFFFFFFF"
-                android:autoSizeTextType="uniform"
-                android:autoSizeMinTextSize="5dp"
-                android:autoSizeMaxTextSize="14dp"
-                android:autoSizeStepGranularity="1px"
+                android:textSize="11dp"
                 android:maxLines="1"
                 android:background="#4438404C" />
-            <TextView
+            <com.yangda.cardrecorder.RecordView
                 android:id="@+id/player4"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
@@ -175,10 +166,7 @@
                 android:includeFontPadding="false"
                 android:text="上家：等待识别"
                 android:textColor="#FFFFFFFF"
-                android:autoSizeTextType="uniform"
-                android:autoSizeMinTextSize="5dp"
-                android:autoSizeMaxTextSize="14dp"
-                android:autoSizeStepGranularity="1px"
+                android:textSize="11dp"
                 android:maxLines="1"
                 android:background="#5538404C" />
         </LinearLayout>
