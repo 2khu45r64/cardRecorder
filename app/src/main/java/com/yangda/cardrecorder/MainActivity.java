@@ -32,10 +32,46 @@ import java.io.IOException;
 
 public class MainActivity extends AppCompatActivity {
     private AlertDialog dialog;
+    private Activation activation;
+
+    private boolean authorized() {
+        boolean ok = activation.refresh();
+        ((TextView)findViewById(R.id.accessStatus)).setText(activation.status);
+        findViewById(R.id.init).setEnabled(ok);
+        findViewById(R.id.pickScreenshot).setEnabled(ok);
+        return ok;
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        authorized();
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+        activation = new Activation(this);
+        Button code = findViewById(R.id.deviceCode);
+        code.setText("复制设备码  " + activation.device);
+        code.setEnabled(!activation.device.isEmpty());
+        code.setOnClickListener(v -> {
+            getSystemService(android.content.ClipboardManager.class).setPrimaryClip(
+                    android.content.ClipData.newPlainText("设备码",activation.device));
+            Toast.makeText(this,"设备码已复制",Toast.LENGTH_SHORT).show();
+        });
+        EditText input = findViewById(R.id.licenseInput);
+        findViewById(R.id.activate).setOnClickListener(v -> {
+            try {
+                activation.activate(input.getText().toString());
+                input.setText("");
+                Toast.makeText(this,"已激活 · " + activation.status,Toast.LENGTH_LONG).show();
+            } catch (IllegalArgumentException e) {
+                input.setError(e.getMessage());
+                input.requestFocus();
+            }
+            authorized();
+        });
         try {
             showLastExit();
         } catch (RuntimeException error) {
@@ -48,7 +84,7 @@ public class MainActivity extends AppCompatActivity {
         initButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-               initMediaProjectionManager();
+               if (authorized()) initMediaProjectionManager();
             }
         });
 
@@ -197,7 +233,7 @@ public class MainActivity extends AppCompatActivity {
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 report.setText(result);
-                picker.setEnabled(true);
+                authorized();
             });
         }, "ScreenshotCheck").start();
     }
@@ -216,6 +252,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (!authorized()) return;
         if (requestCode == PICK_SCREENSHOT && resultCode == RESULT_OK && data != null && data.getData() != null) {
             inspect(data.getData());
             return;

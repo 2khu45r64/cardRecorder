@@ -231,6 +231,8 @@ public class FloatingWindowService extends Service {
     @Override
     public int onStartCommand(final Intent intent, int flags, int startId) {
         createNotificationChannel();
+        mainHandler.removeCallbacks(checkAccess);
+        if (!validateAccess()) return START_NOT_STICKY;
         if (mMediaProjection != null) {
             showOverlay();
             return START_NOT_STICKY;
@@ -533,9 +535,35 @@ public class FloatingWindowService extends Service {
         return true;
     }
 
+    private final Runnable checkAccess = () -> validateAccess();
+
+    private boolean validateAccess() {
+        Activation access = new Activation(this);
+        if (access.license == null) {
+            android.widget.Toast.makeText(this,access.status,android.widget.Toast.LENGTH_LONG).show();
+            stopSelf();
+            return false;
+        }
+        expiresAt = access.license.expires;
+        if (expiresAt != Long.MAX_VALUE) {
+            mainHandler.postDelayed(checkAccess,Math.max(1L,
+                    Math.min(30000L,expiresAt-System.currentTimeMillis())));
+        }
+        return true;
+    }
+
+    private volatile long expiresAt;
+
     private final Runnable scan = new Runnable() {
         @Override public void run() {
             if (!running || destroyed) return;
+            if (System.currentTimeMillis() >= expiresAt) {
+                mainHandler.post(() -> {
+                    mainHandler.removeCallbacks(checkAccess);
+                    if (!destroyed && validateAccess()) handler.post(scan);
+                });
+                return;
+            }
             long tick = android.os.SystemClock.uptimeMillis();
             try (Image frame = mImageReader.acquireLatestImage()) {
                 if (!contentVisible) {

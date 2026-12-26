@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'">
+<title>二七王 · 离线发卡</title>
+<style>
+*{box-sizing:border-box}body{background:#f4f3fa;color:#241e38;font:16px/1.6 system-ui,sans-serif;margin:0;padding:4vw}
+main{max-width:640px;margin:auto;background:white;border-radius:20px;padding:clamp(16px,5vw,40px);box-shadow:0 14px 50px #33236812}
+h1{font-size:26px;margin:0}p{font-size:14px;color:#605971}label{display:block;margin:16px 0 4px;font-weight:600}
+input,select,textarea,button{font:inherit;display:block;padding:10px 12px;border:1px solid #cac5dc;border-radius:10px;width:100%;background:#faf9ff}
+button{background:#6146a3;color:white;cursor:pointer;border:0;margin-top:16px}button:disabled{background:#ddd9e8;color:#645879;cursor:default}textarea{font:14px/1.5 monospace;resize:vertical;overflow-wrap:anywhere}#msg{color:#6146a3;min-height:24px;margin:10px 0}
+</style>
+<main><h1>二七王 · 离线发卡</h1>
+<p>仅供管理员使用。请在电脑上解压后用 Chrome 或 Edge 打开。请妥善保管 issuer.pk8，只向用户发送生成的卡密。</p>
+<label for="key">1　选择随包的 issuer.pk8</label><input id="key" type="file">
+<label for="device">2　粘贴手机上的设备码</label><input id="device" autocomplete="off" placeholder="20 位设备码">
+<label for="plan">3　选择卡种</label><select id="plan"><option value="D">天卡 · 24 小时</option><option value="W">周卡 · 7 天</option><option value="M">月卡 · 30 天</option><option value="P">永久卡 · 不限期</option></select>
+<p>使用电脑当前时间，从生成时起计时。每张卡仅适用于指定设备，换卡不叠加时长。生成前请核对系统时间。</p>
+<button id="issue">生成卡密</button>
+<div id="msg" role="status"></div>
+<textarea id="out" readonly rows="6" aria-label="卡密" placeholder="生成后在这里显示"></textarea>
+<button id="copy" disabled>复制卡密</button></main>
+<script>
+const byId = id => document.getElementById(id);
+const alg = {name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'};
+async function signCard(bytes,device,plan,time) {
+  if (!/^[0-9A-F]{20}$/.test(device) || !/^[DWMP]$/.test(plan)) throw Error('请核对设备码和卡种');
+  const key = await crypto.subtle.importKey('pkcs8',bytes,alg,false,['sign']);
+  const pub = await crypto.subtle.importKey('spki',Uint8Array.from(atob('MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3c8FbHQmJ4OY8xbiHDBQ4JiIdrAVPikvgruT8zRSv07cNdnwAMNFbuA+PUbXzE7amuECa6ywZyXOBRIEiAjByUBdkkzhNr7z6908VkDH7viZYLg2ebrCR2CFKyLQ+AL+cZlOGkJEVZrhltLCV4Eca8eR6t3Af/vAM/EMCfIeXqxOiAI3GLO7O6SKCqLmsmhsyTw89mxuv56ZDyN6W8YfNsfAGBclgJsBBgqpC7RPmHN+Uzuj41ZJ9QxM9e4Awi/vf22MXvltTscVclGVw6BHwG9pf2iIBUlbWIy3ReS/A8RnPQ3Di2CrqXzj9+AsJIclDoeURPrOAl9cu1LU3cbOzQIDAQAB'),c=>c.charCodeAt(0)),alg,false,['verify']);
+  const data = ['CR1',device,plan,time].join('.');
+  const encoded = new TextEncoder().encode(data);
+  const sig = await crypto.subtle.sign(alg,key,encoded);
+  if (!await crypto.subtle.verify(alg,pub,sig,encoded)) throw Error('发卡密钥与本版记牌器不匹配');
+  return data+'.'+btoa(String.fromCharCode(...new Uint8Array(sig))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+}
+function clearOutput(){
+  byId('out').value=''; byId('copy').disabled=true; byId('msg').textContent='';
+}
+for(const id of ['device','plan','key']) byId(id).oninput=clearOutput;
+byId('issue').onclick=async()=>{
+  clearOutput();
+  const file=byId('key').files[0];
+  if(!file || file.size>4096){byId('msg').textContent='请选择配套的 issuer.pk8 文件';return}
+  const device=byId('device').value.trim().toUpperCase(),plan=byId('plan').value;
+  const time=Math.floor(Date.now()/1000);
+  const days={D:1,W:7,M:30,P:0}[plan];
+  const fields=['key','device','plan','issue'];
+  fields.forEach(id=>byId(id).disabled=true);
+  try{
+    byId('out').value=await signCard(await file.arrayBuffer(),device,plan,time);
+    byId('msg').textContent= device+' · '+(days?'到期 '+new Date((time+days*86400)*1000).toLocaleString():'永久有效');
+    byId('copy').disabled=false;
+  }catch(e){byId('msg').textContent=e.name==='Error'?e.message:'生成失败，请检查密钥文件并使用新版 Chrome 或 Edge'}
+  finally{fields.forEach(id=>byId(id).disabled=false)}
+};
+byId('copy').onclick=async()=>{
+  try{await navigator.clipboard.writeText(byId('out').value);byId('copy').textContent='已复制';setTimeout(()=>byId('copy').textContent='复制卡密',1500)}
+  catch(e){byId('out').select();byId('msg').textContent='已选中卡密，请按 Ctrl+C 复制'}
+};
+</script></html>
