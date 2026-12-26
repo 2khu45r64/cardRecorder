@@ -105,9 +105,7 @@ final class CardTemplateRecognizer {
             }
         }
         edgeCount = edges;
-        List<CardMatchResult> cards = matcher.recognize(pixels,w,h,ScreenRegionMapper.scale(image.getWidth(),image.getHeight()));
-        source(image,bounds[0],bounds[1]).verifyJokers(cards);
-        return cards;
+        return matchRegion(source(image,bounds[0],bounds[1]),region,image.getWidth(),image.getHeight(),bounds[0],w,h);
     }
 
     // Raw horizontal contrast transitions, before thumbnail scaling. Not a card count.
@@ -132,8 +130,16 @@ final class CardTemplateRecognizer {
                 pixels[y*w+x] = CardTemplateMatcher.ink(c>>16&255,green,c&255);
             }
         }
-        List<CardMatchResult> cards = matcher.recognize(pixels,w,h,ScreenRegionMapper.scale(image.getWidth(),image.getHeight()));
-        ((TableImage)(x,y) -> image.getPixel(bounds[0]+x,bounds[1]+y)).verifyJokers(cards);
+        return matchRegion(((TableImage)(x,y) -> image.getPixel(bounds[0]+x,bounds[1]+y)),region,image.getWidth(),image.getHeight(),bounds[0],w,h);
+    }
+
+    private List<CardMatchResult> matchRegion(TableImage source,int region,int width,int height,
+                                              int left,int w,int h) {
+        double scale=ScreenRegionMapper.scale(width,height);
+        boolean clock=region==ScreenRegionMapper.TOP_PLAYER &&
+                TopClock.mask(source,pixels,w,h,scale,width/2-left);
+        List<CardMatchResult> cards=matcher.recognize(pixels,w,h,scale,clock);
+        source.verifyJokers(cards);
         return cards;
     }
 

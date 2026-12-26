@@ -210,6 +210,10 @@ final class CardTemplateMatcher {
     }
 
     List<CardMatchResult> recognize(byte[] pixels, int w, int h, double scale) {
+        return recognize(pixels,w,h,scale,false);
+    }
+
+    List<CardMatchResult> recognize(byte[] pixels, int w, int h, double scale, boolean clock) {
         List<Box> boxes = components(pixels, w, h, Math.max(4, (int)(9*scale)));
         mergeTen(boxes);
         List<CardMatchResult> result = new ArrayList<>();
@@ -276,7 +280,86 @@ final class CardTemplateMatcher {
             String code = word.color == 2 ? "RJ" : "BJ";
             result.add(new CardMatchResult(code,score,word.x,word.y,word.w(),word.h()));
         }
+        if (clock) recoverCoveredRanks(pixels,w,scale,boxes,result);
         result.sort(Comparator.comparingInt(m -> m.x));
         return result;
+    }
+
+    // The bounding box of an interrupted rank is unreliable. Anchor a
+    // reference-size grid to the intact suit, skipping cells behind the timer.
+    private void recoverCoveredRanks(byte[] pixels, int w, double scale, List<Box> boxes,
+                                     List<CardMatchResult> result) {
+        for (Box suit : boxes) {
+            if (suit.h()<19*scale || suit.h()>31*scale || suit.w()<20*scale || suit.w()>34*scale)
+                continue;
+            int cx=(suit.x+suit.right)/2, y0=suit.y-(int)Math.round(46*scale);
+            int pad=(int)Math.ceil(18*scale);
+            if (y0<0 || cx<pad || cx+pad>=w) continue;
+            boolean covered=false;
+            for (int y=y0; y<suit.y && !covered; y++)
+                for (int x=cx-pad; x<=cx+pad; x++)
+                    if (pixels[y*w+x]==TopClock.HIDDEN) { covered=true; break; }
+            if (!covered) continue;
+            float[] icon=shape(pixels,w,suit);
+            double first=0, second=0;
+            char symbol=' ';
+            for (Sample s : samples) {
+                if (s.suit==null || s.color!=suit.color) continue;
+                double score=similarity(icon,s.suit);
+                char candidate=s.code.charAt(0);
+                if (score>first) {
+                    if (candidate!=symbol) second=first;
+                    first=score;
+                    symbol=candidate;
+                } else if (candidate!=symbol) second=Math.max(second,score);
+            }
+            if (first<.86 || first-second<.018) continue;
+            double best=0, runner=0;
+            String rank="";
+            for (Sample s : samples) {
+                if (s.suit==null || s.color!=suit.color) continue;
+                String value=s.code.substring(1);
+                double score=0;
+                int offset=Math.max(1,(int)Math.round(scale));
+                for (int dx=-offset; dx<=offset; dx+=offset) {
+                    for (int dy=-offset; dy<=offset; dy+=offset) {
+                        if (y0+dy>=0 && cx+dx>=pad && cx+dx+pad<w)
+                            score=Math.max(score,partialScore(pixels,w,cx+dx,y0+dy,suit.color,scale,
+                                    s.rank,value.equals("10")));
+                    }
+                }
+                if (score>best) {
+                    if (!rank.equals(value)) runner=best;
+                    best=score;
+                    rank=value;
+                } else if (!rank.equals(value)) runner=Math.max(runner,score);
+            }
+            if (best<.84 || best-runner<.035) continue;
+            result.removeIf(card -> Math.abs(card.x+card.width/2-cx)<pad && Math.abs(card.y-y0)<pad);
+            result.add(new CardMatchResult(symbol+rank,Math.min(first,best),cx-pad,y0,2*pad,suit.bottom-y0+1));
+        }
+    }
+
+    private static double partialScore(byte[] pixels,int stride,int cx,int top,int color,
+                                       double scale,float[] rank,boolean ten) {
+        int width=ten ? 32 : 27;
+        double dot=0, ink=0, ref=0;
+        int visible=0;
+        for (int y=0; y<N; y++) {
+            int row=(top+(int)((y+.5)*42*scale/N))*stride;
+            for (int x=0; x<N; x++) {
+                int col=cx+(int)Math.round(((x+.5)/N-.5)*width*scale);
+                byte pixel=pixels[row+col];
+                if (pixel==TopClock.HIDDEN) continue;
+                visible++;
+                double expected=rank[y*N+x];
+                ref+=expected*expected;
+                if (pixel==-color) {
+                    dot+=expected;
+                    ink++;
+                }
+            }
+        }
+        return visible<N*N*.50 ? 0 : dot/Math.sqrt(Math.max(1,ink*ref));
     }
 }

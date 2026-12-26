@@ -547,6 +547,7 @@ public class FloatingWindowService extends Service {
         @Override public void run() {
             if (!running || destroyed) return;
             long tick = android.os.SystemClock.uptimeMillis();
+            int nextInterval = time;
             try (Image frame = mImageReader.acquireLatestImage()) {
                 if (!contentVisible) {
                     status("窗口不可见","暂停");
@@ -590,6 +591,10 @@ public class FloatingWindowService extends Service {
                         String value = cards.isEmpty() ? null : CardTemplateRecognizer.formatCards(cards);
                         if (values != null) values[i] = (value == null ? "空" : value) + "  边缘" + recognizer.edgeCount();
                         tracker.observe(i, cards);
+                        // Confirm a brief top play before the clock covers it.
+                        // Only accelerate the next scan, never the whole game.
+                        if (seats[i] == ScreenRegionMapper.TOP_PLAYER && tracker.awaitingConfirmation(i))
+                            nextInterval = Math.min(time,85);
                     }
                     render();
                     if (values != null) preview(frame,values);
@@ -601,7 +606,7 @@ public class FloatingWindowService extends Service {
             } finally {
                 if (running && !destroyed) {
                     long elapsed = android.os.SystemClock.uptimeMillis() - tick;
-                    handler.postDelayed(this,Math.max(40L,time-elapsed));
+                    handler.postDelayed(this,Math.max(40L,nextInterval-elapsed));
                 }
             }
         }

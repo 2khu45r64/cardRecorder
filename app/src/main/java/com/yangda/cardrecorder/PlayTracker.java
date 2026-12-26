@@ -57,6 +57,13 @@ final class PlayTracker {
         pending.set(seat,current);
     }
 
+    boolean awaitingConfirmation(int seat) {
+        if (history.get(seat).size() >= LIMIT) return false;
+        for (String code : pending.get(seat))
+            if (!history.get(seat).contains(code)) return true;
+        return false;
+    }
+
     String[] snapshot() {
         String[] result = new String[4];
         for (int seat=0; seat<4; seat++) {
