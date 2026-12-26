@@ -3,7 +3,7 @@ package com.yangda.cardrecorder;
 /**
  * Maps the mobile-landscape reference layout to a captured screenshot.
  *
- * The reference frame is 2048x921. A uniform scale is used so cards do not
+ * The reference frame is 2048x945. A uniform scale is used so cards do not
  * become distorted when a device has a different aspect ratio. Any unused
  * space is treated as centered letterboxing.
  *
@@ -20,15 +20,15 @@ public final class ScreenRegionMapper {
     public static final int SELF_PLAYED = 4;
 
     private static final float REFERENCE_WIDTH = 2048f;
-    private static final float REFERENCE_HEIGHT = 921f;
+    private static final float REFERENCE_HEIGHT = 945f;
 
     // Bounds are [left, top, right, bottom] in reference-image pixels.
     private static final float[][] REFERENCE_REGIONS = {
-            {520f, 535f, 1330f, 770f},   // Own hand
-            {775f, 55f, 1075f, 285f},    // Top player's played cards (expanded)
-            {305f, 190f, 635f, 435f},    // Left player's played cards (expanded)
-            {1215f, 190f, 1545f, 435f},  // Right player's played cards (expanded)
-            {755f, 315f, 1095f, 555f}    // Own played cards (expanded)
+            {370f, 615f, 1678f, 875f}, // Hand
+            {774f, 55f, 1274f, 327f},   // Opposite
+            {302f, 203f, 774f, 510f},   // Left
+            {1274f, 203f, 1746f, 510f}, // Right
+            {774f, 327f, 1274f, 605f}   // Self
     };
 
     private ScreenRegionMapper() {
@@ -51,9 +51,7 @@ public final class ScreenRegionMapper {
             return null;
         }
 
-        float scale = Math.min(
-                actualWidth / REFERENCE_WIDTH,
-                actualHeight / REFERENCE_HEIGHT);
+        float scale = scale(actualWidth, actualHeight);
         float offsetX = (actualWidth - REFERENCE_WIDTH * scale) / 2f;
         float offsetY = (actualHeight - REFERENCE_HEIGHT * scale) / 2f;
         float[] source = REFERENCE_REGIONS[region];
@@ -67,7 +65,13 @@ public final class ScreenRegionMapper {
         int bottom = clamp(Math.round(offsetY + source[3] * scale),
                 top + 1, actualHeight);
 
+        // Some games stretch to a shorter screen instead of letterboxing.
+        if (region == TOP_PLAYER) top = Math.min(top, Math.round(actualHeight * source[1] / REFERENCE_HEIGHT));
         return new int[]{left, top, right, bottom};
+    }
+
+    static float scale(int width, int height) {
+        return Math.min(width / REFERENCE_WIDTH, height / REFERENCE_HEIGHT);
     }
 
     private static int clamp(int value, int min, int max) {

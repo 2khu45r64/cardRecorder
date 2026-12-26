@@ -20,7 +20,9 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.Toast;
 
-import org.opencv.android.OpenCVLoader;
+import android.app.ActivityManager;
+import android.app.ApplicationExitInfo;
+import java.util.List;
 
 import java.util.Objects;
 
@@ -30,7 +32,11 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
-        OpenCVLoader.initDebug();
+        try {
+            showLastExit();
+        } catch (RuntimeException error) {
+            Log.w(TAG, "无法读取上次退出原因", error);
+        }
         if (!checkOverlayDisplayPermission()) requestOverlayDisplayPermission();
         Button initButton = findViewById(R.id.init);
         initButton.setOnClickListener(new View.OnClickListener() {
@@ -41,7 +47,7 @@ public class MainActivity extends AppCompatActivity {
         });
 
         SharedPreferences sharedPreferences = getSharedPreferences("MySettings", Context.MODE_PRIVATE);
-        int time = sharedPreferences.getInt("time", 2000);
+        int time = sharedPreferences.getInt("time", 350);
         EditText editText = findViewById(R.id.editTextNumberSigned);
         editText.setText(String.valueOf(time));
 
@@ -52,12 +58,45 @@ public class MainActivity extends AppCompatActivity {
                 SharedPreferences sharedPreferences = getSharedPreferences("MySettings", Context.MODE_PRIVATE);
                 SharedPreferences.Editor editor = sharedPreferences.edit();
                 EditText editText = findViewById(R.id.editTextNumberSigned);
-                Integer time = Integer.valueOf(editText.getText().toString());
+                int time;
+                try {
+                    time = Integer.parseInt(editText.getText().toString().trim());
+                    if (time < 150 || time > 60000) throw new NumberFormatException();
+                } catch (NumberFormatException e) {
+                    editText.setError("请输入 150 到 60000 毫秒");
+                    return;
+                }
                 editor.putInt("time",time);
                 editor.apply();  // 提交保存
                 Toast.makeText(MainActivity.this, "保存成功", Toast.LENGTH_SHORT).show();
             }
         });
+    }
+
+    private void showLastExit() {
+        SharedPreferences settings = getSharedPreferences("MySettings", MODE_PRIVATE);
+        String reason = settings.getString("captureEnd", "");
+        settings.edit().remove("captureEnd").apply();
+        if (Build.VERSION.SDK_INT >= 30) {
+            ActivityManager manager = getSystemService(ActivityManager.class);
+            List<ApplicationExitInfo> exits = manager.getHistoricalProcessExitReasons(getPackageName(), 0, 1);
+            if (!exits.isEmpty()) {
+                ApplicationExitInfo last = exits.get(0);
+                if (last.getTimestamp() > settings.getLong("lastReported", 0L)) {
+                    settings.edit().putLong("lastReported", last.getTimestamp()).apply();
+                    String detail;
+                    switch (last.getReason()) {
+                        case ApplicationExitInfo.REASON_ANR: detail = "应用无响应"; break;
+                        case ApplicationExitInfo.REASON_LOW_MEMORY: detail = "内存不足"; break;
+                        case ApplicationExitInfo.REASON_CRASH: detail = "程序崩溃"; break;
+                        case ApplicationExitInfo.REASON_CRASH_NATIVE: detail = "原生代码崩溃"; break;
+                        default: detail = "系统原因码 " + last.getReason();
+                    }
+                    reason += " 上次进程退出：" + detail;
+                }
+            }
+        }
+        if (!reason.isEmpty()) Toast.makeText(this, reason.trim(), Toast.LENGTH_LONG).show();
     }
 
     private void requestOverlayDisplayPermission() {
@@ -95,7 +134,10 @@ public class MainActivity extends AppCompatActivity {
     public static final int REQUEST_MEDIA_PROJECTION = 18;
 
     private void initMediaProjectionManager() {
-        if (mediaProjectionManager != null) return;
+        if (!checkOverlayDisplayPermission()) {
+            requestOverlayDisplayPermission();
+            return;
+        }
         mediaProjectionManager = (MediaProjectionManager)getSystemService(Context.MEDIA_PROJECTION_SERVICE);
         startActivityForResult(mediaProjectionManager.createScreenCaptureIntent(), REQUEST_MEDIA_PROJECTION);
     }

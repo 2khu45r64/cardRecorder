@@ -1,173 +1,69 @@
-
 package com.yangda.cardrecorder;
 
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.media.Image;
 
-import org.opencv.android.Utils;
-import org.opencv.core.Mat;
-
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.util.HashMap;
-import java.util.Map;
+import java.nio.ByteBuffer;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
-/**
- * 牌面与星标模板加载器
- * 从 app/src/main/assets/card_templates.zip 读取模板。
- */
-public class CardTemplateRecognizer {
+/** Owned by the capture thread. Only the four play areas are read from each frame. */
+final class CardTemplateRecognizer {
+    private final CardTemplateMatcher matcher = new CardTemplateMatcher();
+    private byte[] pixels = new byte[0];
 
-    private final Context context;
-
-    private final Map<String, Mat> cardTemplates = new HashMap<>();
-    private final Map<String, Mat> starTemplates = new HashMap<>();
-
-    public CardTemplateRecognizer(Context context) {
-        this.context = context.getApplicationContext();
-    }
-
-    /**
-     * 加载全部牌面和星标模板。
-     * 成功时应加载54张牌和2张星标。
-     */
-    public synchronized boolean loadTemplates() {
-        releaseTemplates();
-
-        int cardCount = 0;
-        int starCount = 0;
-
-        try (InputStream input =
-                     context.getAssets().open("card_templates.zip");
-             ZipInputStream zip = new ZipInputStream(input)) {
-
+    CardTemplateRecognizer(Context context) throws IOException {
+        Set<String> codes = new HashSet<>();
+        try (ZipInputStream zip = new ZipInputStream(context.getAssets().open("card_templates.zip"))) {
             ZipEntry entry;
-
             while ((entry = zip.getNextEntry()) != null) {
-
-                if (entry.isDirectory()) {
-                    zip.closeEntry();
-                    continue;
-                }
-
                 String name = entry.getName();
-
-                if (!name.toLowerCase().endsWith(".png")) {
-                    zip.closeEntry();
-                    continue;
-                }
-
-                ByteArrayOutputStream output =
-                        new ByteArrayOutputStream();
-
-                byte[] buffer = new byte[4096];
-                int length;
-
-                while ((length = zip.read(buffer)) != -1) {
-                    output.write(buffer, 0, length);
-                }
-
-                byte[] imageBytes = output.toByteArray();
-
-                Bitmap bitmap = BitmapFactory.decodeByteArray(
-                        imageBytes, 0, imageBytes.length
-                );
-
-                if (bitmap != null) {
-                    Mat mat = new Mat();
-
-                    Utils.bitmapToMat(bitmap, mat);
-
-                    bitmap.recycle();
-
-                    if (name.startsWith("cards/")) {
-                        String key = getFileName(name);
-                        cardTemplates.put(key, mat);
-                        cardCount++;
-
-                    } else if (name.startsWith("stars/")) {
-                        String key = getFileName(name);
-                        starTemplates.put(key, mat);
-                        starCount++;
-
-                    } else {
-                        mat.release();
+                if (!name.startsWith("cards/") || !name.endsWith(".png")) continue;
+                String code = name.substring(6,name.length()-4);
+                if (!code.matches("[CDHS](10|[2-9JQKA])|[BR]J") || !codes.add(code))
+                    throw new IOException("Unexpected card " + code);
+                Bitmap bitmap = BitmapFactory.decodeStream(zip);
+                if (bitmap == null) throw new IOException("Cannot decode " + code);
+                try {
+                    int w = bitmap.getWidth(), h = bitmap.getHeight();
+                    int[] argb = new int[w*h];
+                    bitmap.getPixels(argb,0,w,0,0,w,h);
+                    byte[] mask = new byte[w*h];
+                    for (int y = 2; y < h-2; y++) {
+                        for (int x = 2; x < w-2; x++) {
+                            int c = argb[y*w+x];
+                            mask[y*w+x] = CardTemplateMatcher.ink(c>>16&255,c>>8&255,c&255);
+                        }
                     }
+                    matcher.add(code,mask,w,h);
+                } finally {
+                    bitmap.recycle();
                 }
-
-                zip.closeEntry();
-            }
-
-        } catch (Exception e) {
-            e.printStackTrace();
-            releaseTemplates();
-            return false;
-        }
-
-        return cardCount == 54 && starCount == 2;
-    }
-
-    private String getFileName(String path) {
-        int index = path.lastIndexOf('/');
-        String name = index >= 0
-                ? path.substring(index + 1)
-                : path;
-
-        int dot = name.lastIndexOf('.');
-        return dot >= 0
-                ? name.substring(0, dot)
-                : name;
-    }
-
-    /**
-     * 获取牌面模板的副本。
-     * 使用完毕后，调用者需要 release()。
-     */
-    public synchronized Mat getCardTemplate(String cardCode) {
-        Mat mat = cardTemplates.get(cardCode);
-
-        return mat == null ? null : mat.clone();
-    }
-
-    /**
-     * 获取星标模板的副本。
-     * 参数使用 blue 或 yellow。
-     */
-    public synchronized Mat getStarTemplate(String starColor) {
-        Mat mat = starTemplates.get(starColor);
-
-        return mat == null ? null : mat.clone();
-    }
-
-    public synchronized int getCardCount() {
-        return cardTemplates.size();
-    }
-
-    public synchronized int getStarCount() {
-        return starTemplates.size();
-    }
-
-    /**
-     * 释放全部模板占用的 OpenCV 内存。
-     */
-    public synchronized void releaseTemplates() {
-        for (Mat mat : cardTemplates.values()) {
-            if (mat != null) {
-                mat.release();
             }
         }
+        if (codes.size() != 54) throw new IOException("Loaded " + codes.size() + "/54");
+    }
 
-        for (Mat mat : starTemplates.values()) {
-            if (mat != null) {
-                mat.release();
+    List<CardMatchResult> read(Image image, int region) {
+        int[] bounds = ScreenRegionMapper.getRegion(region,image.getWidth(),image.getHeight());
+        int w = bounds[2]-bounds[0], h = bounds[3]-bounds[1];
+        if (pixels.length < w*h) pixels = new byte[w*h];
+        Image.Plane plane = image.getPlanes()[0];
+        ByteBuffer src = plane.getBuffer();
+        int stride = plane.getPixelStride();
+        for (int y = 0; y < h; y++) {
+            int offset = src.position() + (bounds[1]+y)*plane.getRowStride() + bounds[0]*stride;
+            for (int x = 0; x < w; x++, offset += stride) {
+                pixels[y*w+x] = CardTemplateMatcher.ink(src.get(offset)&255,
+                        src.get(offset+1)&255,src.get(offset+2)&255);
             }
         }
-
-        cardTemplates.clear();
-        starTemplates.clear();
+        return matcher.recognize(pixels,w,h,ScreenRegionMapper.scale(image.getWidth(),image.getHeight()));
     }
 }

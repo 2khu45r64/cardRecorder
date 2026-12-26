@@ -10,13 +10,24 @@ android {
         applicationId "com.yangda.cardrecorder"
         minSdk 26
         targetSdk 33
+        manifestPlaceholders = [recorderLabel: '@string/app_name']
         versionCode 1
         versionName "1.0"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // Keep the legacy point-only detector in source control without shipping OpenCV.
+    sourceSets.main.java.exclude '**/CardDetectionUtil.java'
+
     buildTypes {
+        debug {
+            if (project.hasProperty('isolatedTest')) {
+                applicationIdSuffix '.mobiletest'
+                versionNameSuffix '-mobiletest'
+                manifestPlaceholders = [recorderLabel: '二七王测试版']
+            }
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
@@ -29,10 +40,10 @@ android {
 }
 
 dependencies {
-    implementation 'com.quickbirdstudios:opencv:4.5.3.0'
     implementation 'androidx.appcompat:appcompat:1.6.1'
     implementation 'com.google.android.material:material:1.8.0'
     implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
+    testImplementation 'ar.com.hjg:pngj:2.1.0'
     testImplementation 'junit:junit:4.13.2'
     androidTestImplementation 'androidx.test.ext:junit:1.1.5'
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.5.1'

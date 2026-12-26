@@ -11,7 +11,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
-import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
@@ -38,32 +37,27 @@ import android.widget.TextView;
 
 import androidx.annotation.Nullable;
 
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
-import java.util.Objects;
 
 public class FloatingWindowService extends Service {
     private WindowManager windowManager;
     private ViewGroup floatView;
     private int LAYOUT_TYPE;
     private WindowManager.LayoutParams floatWindowLayoutParam;
-    private Context context;
-    private int[] cardCounts, player1Card, player2Card, player3Card, selfPlayedCard;
-    private float ratio;
-    private CardTemplateRecognizer cardTemplateRecognizer;
-    private boolean fullCardTemplatesReady;
-    private List<CardMatchResult> player1Matches = new ArrayList<>();
-    private List<CardMatchResult> player2Matches = new ArrayList<>();
-    private List<CardMatchResult> player3Matches = new ArrayList<>();
-    private List<CardMatchResult> selfPlayedMatches = new ArrayList<>();
+    private CardTemplateRecognizer recognizer;
+    private final int[] seats = {ScreenRegionMapper.SELF_PLAYED, ScreenRegionMapper.LEFT_PLAYER,
+            ScreenRegionMapper.TOP_PLAYER, ScreenRegionMapper.RIGHT_PLAYER};
+    private final String[] labels = {"自己：", "下家：", "对家：", "上家："};
+    private final int[] fields = {R.id.player1, R.id.player2, R.id.player3, R.id.player4};
+    private final PlayTracker tracker = new PlayTracker();
+    private volatile boolean destroyed;
+    private boolean running;
+    private boolean started;
     private MediaProjection.Callback projectionCallback;
     private TextView hiddenToggle;
     private WindowManager.LayoutParams hiddenToggleParams;
     private boolean overlayVisible = true;
     private int emptyFrameCount = 0;
-    private boolean firstFrameLogged = false;
-
     private int time;
     private HandlerThread screenshotThread;
     private Handler handler;
@@ -71,18 +65,15 @@ public class FloatingWindowService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
-        this.context = this.getApplicationContext();
         screenshotThread = new HandlerThread("CardRecorder-Recognition");
         screenshotThread.start();
         handler = new Handler(screenshotThread.getLooper());
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         DisplayMetrics metrics = new DisplayMetrics();
-        windowManager.getDefaultDisplay().getMetrics(metrics);
+        windowManager.getDefaultDisplay().getRealMetrics(metrics);
         mScreenDensity = metrics.densityDpi;
         mScreenWidth = metrics.widthPixels;
-        mScreenHeight = ImageUtils.getHasVirtualKey(windowManager);
-        // The capture bitmap dimensions are authoritative. Region coordinates
-        // are mapped from the 2048x921 mobile reference frame for each frame.
+        mScreenHeight = metrics.heightPixels;
         LayoutInflater inflater = (LayoutInflater) getBaseContext().getSystemService(LAYOUT_INFLATER_SERVICE);
         floatView = (ViewGroup) inflater.inflate(R.layout.floating_layout, null);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -96,7 +87,7 @@ public class FloatingWindowService extends Service {
         floatWindowLayoutParam.x = 0;
         floatWindowLayoutParam.y = 0;
         SharedPreferences sharedPreferences = getSharedPreferences("MySettings", Context.MODE_PRIVATE);
-        time = sharedPreferences.getInt("time", 2000);
+        time = Math.max(150, sharedPreferences.getInt("time", 350));
         windowManager.addView(floatView, floatWindowLayoutParam);
         createHiddenToggle();
         //触摸移动悬浮框
@@ -125,22 +116,20 @@ public class FloatingWindowService extends Service {
         Button toggleButton = floatView.findViewById(R.id.toggleButton);
         toggleButton.setOnClickListener(v -> hideOverlay());
         Button startButton = floatView.findViewById(R.id.startButton);
-        startButton.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                createImageReader();
-                virtualDisplay();
-                initScreenShot();
-            }
-        });
+        startButton.setOnClickListener(v -> handler.post(() -> begin(true)));
         Button stopButton = floatView.findViewById(R.id.stopButton);
-        stopButton.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                stopScreenShot();
+        stopButton.setOnClickListener(v -> handler.post(() -> {
+            if (!started) return;
+            if (!running) {
+                begin(false);
+                return;
             }
-        });
+            running = false;
+            handler.removeCallbacks(scan);
+            status("暂停", "继续");
+        }));
     }
+
     private void createHiddenToggle() {
         hiddenToggle = new TextView(this);
         hiddenToggle.setText("显");
@@ -199,12 +188,16 @@ public class FloatingWindowService extends Service {
     @Override
     public int onStartCommand(final Intent intent, int flags, int startId) {
         createNotificationChannel();
+        if (mMediaProjection != null) {
+            showOverlay();
+            return START_NOT_STICKY;
+        }
         if (intent == null) {
             Log.e(TAG, "启动服务时没有收到授权 Intent");
             stopSelf();
             return START_NOT_STICKY;
         }
-        int mResultCode = intent.getIntExtra("code", -1);
+        int mResultCode = intent.getIntExtra("code", 0);
         Intent mResultData = intent.getParcelableExtra("data");
         mediaProjectionManager = (MediaProjectionManager)getSystemService(Context.MEDIA_PROJECTION_SERVICE);
         if (mResultCode != android.app.Activity.RESULT_OK || mResultData == null) {
@@ -212,7 +205,13 @@ public class FloatingWindowService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        mMediaProjection = mediaProjectionManager.getMediaProjection(mResultCode, mResultData);
+        try {
+            mMediaProjection = mediaProjectionManager.getMediaProjection(mResultCode, mResultData);
+        } catch (RuntimeException e) {
+            Log.e(TAG, "屏幕授权失效", e);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (mMediaProjection == null) {
             Log.e(TAG, "MediaProjection 创建失败");
             stopSelf();
@@ -222,16 +221,12 @@ public class FloatingWindowService extends Service {
             @Override
             public void onStop() {
                 Log.w(TAG, "MediaProjection 已停止");
-                isScreenshotEnabled = false;
-                handler.removeCallbacksAndMessages(null);
-                if (mVirtualDisplay != null) {
-                    mVirtualDisplay.release();
-                    mVirtualDisplay = null;
-                }
-                if (mImageReader != null) {
-                    mImageReader.close();
-                    mImageReader = null;
-                }
+                if (destroyed) return;
+                running = false;
+                handler.removeCallbacks(scan);
+                getSharedPreferences("MySettings", MODE_PRIVATE).edit()
+                        .putString("captureEnd", "上次屏幕共享已停止，请重新授权").apply();
+                stopSelf();
             }
         };
         mMediaProjection.registerCallback(projectionCallback, handler);
@@ -246,15 +241,21 @@ public class FloatingWindowService extends Service {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        int big = Math.max(mScreenHeight, mScreenWidth), small = Math.min(mScreenHeight, mScreenWidth);
-        // 检查是否是横屏模式
-        if (newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE) {
-            mScreenWidth = big;
-            mScreenHeight = small;
-        } else if (newConfig.orientation == Configuration.ORIENTATION_PORTRAIT) {
-            mScreenWidth = small;
-            mScreenHeight = big;
-        }
+        DisplayMetrics metrics = new DisplayMetrics();
+        windowManager.getDefaultDisplay().getRealMetrics(metrics);
+        mScreenWidth = metrics.widthPixels;
+        mScreenHeight = metrics.heightPixels;
+        mScreenDensity = metrics.densityDpi;
+        handler.post(() -> {
+            if (!destroyed && mVirtualDisplay != null) {
+                try {
+                    configureCapture();
+                    tracker.clearPending();
+                } catch (RuntimeException e) {
+                    fail("旋转失败", e);
+                }
+            }
+        });
         // 更新窗口布局
         WindowManager windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         if (windowManager != null) {
@@ -279,7 +280,7 @@ public class FloatingWindowService extends Service {
         builder.setContentIntent(PendingIntent.getActivity(this, 0, nfIntent, PendingIntent.FLAG_IMMUTABLE)) // 设置PendingIntent
                 .setLargeIcon(BitmapFactory.decodeResource(this.getResources(), R.mipmap.ic_launcher)) // 设置下拉列表中的图标(大图标)
                 .setSmallIcon(R.mipmap.ic_launcher) // 设置状态栏内的小图标
-                .setContentText("is running......") // 设置上下文内容
+                .setContentText("二七王记牌器运行中") // 设置上下文内容
                 .setWhen(System.currentTimeMillis()); // 设置该通知发生的时间
         /*以下是对Android 8.0的适配*/
         //普通notification适配
@@ -296,362 +297,112 @@ public class FloatingWindowService extends Service {
         notification.defaults = Notification.DEFAULT_SOUND; //设置为默认的声音
         startForeground(110, notification);
     }
-    private int mScreenWidth;
-    private int mScreenHeight;
-    private int mScreenDensity;
+    private volatile int mScreenWidth;
+    private volatile int mScreenHeight;
+    private volatile int mScreenDensity;
     private ImageReader mImageReader;
-    private void createImageReader() {
-        if (mImageReader != null)return;
-        // 设置截屏的宽高
-        mImageReader = ImageReader.newInstance(mScreenWidth, mScreenHeight, PixelFormat.RGBA_8888, 2);
-    }
-
     private VirtualDisplay mVirtualDisplay;
-    /**
-     * 最终得到当前屏幕的内容，注意这里mImageReader.getSurface()被传入，屏幕的数据也将会在ImageReader中的Surface中
-     */
-    private void virtualDisplay() {
-        if (mVirtualDisplay != null)return;
-        mVirtualDisplay = mMediaProjection.createVirtualDisplay("screen-mirror",
-                mScreenWidth, mScreenHeight, mScreenDensity, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                mImageReader.getSurface(), null, null);
-    }
 
-    private boolean isScreenshotEnabled = true;
-
-private int[] getNewCards(int[] last, int[] current) {
-    int[] result = new int[15];
-
-    for (int i = 1; i < 15; i++) {
-        if (current[i] > last[i]) {
-            result[i] = current[i] - last[i];
+    private void configureCapture() {
+        int w = mScreenWidth, h = mScreenHeight;
+        if (mImageReader != null && mImageReader.getWidth() == w && mImageReader.getHeight() == h) return;
+        ImageReader next = ImageReader.newInstance(w,h,PixelFormat.RGBA_8888,2);
+        try {
+            if (mVirtualDisplay == null) {
+                mVirtualDisplay = mMediaProjection.createVirtualDisplay("screen-mirror",w,h,mScreenDensity,
+                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,next.getSurface(),null,handler);
+                if (mVirtualDisplay == null) throw new IllegalStateException("No virtual display");
+            } else {
+                mVirtualDisplay.resize(w,h,mScreenDensity);
+                mVirtualDisplay.setSurface(next.getSurface());
+            }
+        } catch (RuntimeException e) {
+            next.close();
+            throw e;
         }
+        ImageReader previous = mImageReader;
+        mImageReader = next;
+        if (previous != null) previous.close();
     }
 
-    return result;
-}
-       public void initScreenShot() {
-    handler.removeCallbacksAndMessages(null);
-    isScreenshotEnabled = true;
-
-    if (cardTemplateRecognizer == null) {
-        cardTemplateRecognizer = new CardTemplateRecognizer(this);
+    private void status(String message, String button) {
+        mainHandler.post(() -> {
+            if (destroyed) return;
+            ((TextView) floatView.findViewById(R.id.textView)).setText(message);
+            ((TextView) floatView.findViewById(R.id.stopButton)).setText(button);
+        });
     }
-    fullCardTemplatesReady = cardTemplateRecognizer.loadTemplates();
-    Log.i(TAG, "牌面模板加载结果：" + fullCardTemplatesReady
-            + "，牌面数量=" + cardTemplateRecognizer.getCardCount()
-            + "，星标数量=" + cardTemplateRecognizer.getStarCount());
 
-    TextView textView1 = floatView.findViewById(
-            getResources().getIdentifier("stopButton", "id", getPackageName()));
-    textView1.setText("停止");
+    private void fail(String message, Exception error) {
+        Log.e(TAG,message,error);
+        running = false;
+        handler.removeCallbacks(scan);
+        status(message, started ? "继续" : "停止");
+    }
 
-    this.cardCounts = new int[15];
-    this.player1Card = new int[15];
-    this.player2Card = new int[15];
-    this.player3Card = new int[15];
-    this.selfPlayedCard = new int[15];
+    private void begin(boolean reset) {
+        if (destroyed || mMediaProjection == null) return;
+        handler.removeCallbacks(scan);
+        try {
+            if (recognizer == null) recognizer = new CardTemplateRecognizer(this);
+            configureCapture();
+        } catch (Exception e) {
+            fail(recognizer == null ? "模板错误" : "截屏失败", e);
+            return;
+        }
+        if (reset) {
+            tracker.reset();
+            render();
+        }
+        tracker.clearPending();
+        emptyFrameCount = 0;
+        started = running = true;
+        status("等画面","停止");
+        handler.post(scan);
+    }
 
-    Arrays.fill(cardCounts, 4);
-    cardCounts[14] = 2;
+    private void render() {
+        String[] snapshot = tracker.snapshot();
+        mainHandler.post(() -> {
+            if (destroyed) return;
+            for (int i = 0; i < fields.length; i++) {
+                TextView field = floatView.findViewById(fields[i]);
+                field.setText(labels[i] + snapshot[i]);
+            }
+        });
+    }
 
-    updatePlayerCard();
-
-    handler.postDelayed(new Runnable() {
-        @Override
-        public void run() {
-            if (!isScreenshotEnabled) return;
-
-            Bitmap bitmap = null;
-            Bitmap handBitmap = null;
-
-            try {
-                Image image = mImageReader.acquireLatestImage();
-
-                if (image == null) {
-                    emptyFrameCount++;
-                    if (emptyFrameCount == 1 || emptyFrameCount % 20 == 0) {
-                        Log.w(TAG, "初始化阶段暂未收到截图帧，累计空帧=" + emptyFrameCount);
+    private final Runnable scan = new Runnable() {
+        @Override public void run() {
+            if (!running || destroyed) return;
+            try (Image frame = mImageReader.acquireLatestImage()) {
+                if (frame == null) {
+                    if (++emptyFrameCount == 5) {
+                        tracker.clearPending();
+                        status("无新帧","停止");
                     }
-                    handler.postDelayed(this, 300);
-                    return;
-                }
-
-                bitmap = ImageUtils.imageToBitmap(image);
-                if (bitmap != null) {
-                    emptyFrameCount = 0;
-                    if (!firstFrameLogged) {
-                        firstFrameLogged = true;
-                        Log.i(TAG, "首次收到屏幕帧：" + bitmap.getWidth() + "x" + bitmap.getHeight());
-                    }
-                }
-
-                if (bitmap == null) {
-                    handler.postDelayed(this, 300);
-                    return;
-                }
-
-                ratio = bitmap.getWidth() / 3200f;
-                int[] handRegion = ScreenRegionMapper.getRegion(
-                        ScreenRegionMapper.HAND, bitmap.getWidth(), bitmap.getHeight());
-                handBitmap = ImageUtils.cropBitmap(bitmap, handRegion);
-
-                if (handBitmap == null) {
-                    handler.postDelayed(this, 300);
-                    return;
-                }
-
-                int[] matches;
-                String handDescription;
-                if (fullCardTemplatesReady) {
-                    List<CardMatchResult> detected = CardTemplateMatcher.recognize(
-                            handBitmap, cardTemplateRecognizer, 0.78);
-                    matches = toRankCounts(detected);
-                    handDescription = formatCards(detected);
+                } else if (frame.getWidth() <= frame.getHeight()) {
+                    status("请横屏","停止");
+                    tracker.clearPending();
                 } else {
-                    matches = CardDetectionUtil.findMatches(
-                            context, handBitmap, 0.85, true, ratio);
-                    handDescription = Arrays.toString(matches);
-                    Log.w(TAG, "54张牌模板未就绪，暂时使用旧版点数识别");
-                }
-                // Our remaining hand is not a played-card event.
-                Log.i(TAG, "当前手牌（不扣减剩余牌数）：" + handDescription);
-
-            } catch (Exception e) {
-                Log.e(TAG, "初始化手牌识别失败", e);
-
-            } finally {
-                if (handBitmap != null) handBitmap.recycle();
-                if (bitmap != null) bitmap.recycle();
-            }
-
-            startScreenShot();
-        }
-    }, 1000);
-}
-
-private void startScreenShot() {
-    if (!isScreenshotEnabled) return;
-
-    handler.postDelayed(new Runnable() {
-        @Override
-        public void run() {
-            if (!isScreenshotEnabled) return;
-
-            Bitmap bitmap = null;
-            Bitmap bitmap1 = null;
-            Bitmap bitmap2 = null;
-            Bitmap bitmap3 = null;
-            Bitmap bitmapSelf = null;
-
-            try {
-                if (mImageReader != null) {
-                    Image image = mImageReader.acquireLatestImage();
-
-                    if (image != null) {
-                        bitmap = ImageUtils.imageToBitmap(image);
-                        if (bitmap != null) {
-                            emptyFrameCount = 0;
-                            if (!firstFrameLogged) {
-                                firstFrameLogged = true;
-                                Log.i(TAG, "首次收到屏幕帧：" + bitmap.getWidth() + "x" + bitmap.getHeight());
-                            }
-                        }
-                    } else {
-                        emptyFrameCount++;
-                        if (emptyFrameCount == 1 || emptyFrameCount % 20 == 0) {
-                            Log.w(TAG, "识别循环暂未收到截图帧，累计空帧=" + emptyFrameCount);
-                        }
+                    emptyFrameCount = 0;
+                    boolean changed = false;
+                    int count = 0;
+                    for (int i = 0; i < seats.length; i++) {
+                        List<CardMatchResult> cards = recognizer.read(frame,seats[i]);
+                        count += cards.size();
+                        changed |= tracker.observe(i, cards.isEmpty() ? null : formatCards(cards));
                     }
+                    if (changed) render();
+                    status(count == 0 ? "未见牌" : count + "张","停止");
                 }
-
-                if (bitmap != null) {
-                    ratio = bitmap.getWidth() / 3200f;
-                    int[] rightRegion = ScreenRegionMapper.getRegion(
-                            ScreenRegionMapper.RIGHT_PLAYER, bitmap.getWidth(), bitmap.getHeight());
-                    int[] leftRegion = ScreenRegionMapper.getRegion(
-                            ScreenRegionMapper.LEFT_PLAYER, bitmap.getWidth(), bitmap.getHeight());
-                    int[] topRegion = ScreenRegionMapper.getRegion(
-                            ScreenRegionMapper.TOP_PLAYER, bitmap.getWidth(), bitmap.getHeight());
-                    int[] selfRegion = ScreenRegionMapper.getRegion(
-                            ScreenRegionMapper.SELF_PLAYED, bitmap.getWidth(), bitmap.getHeight());
-                    bitmap1 = ImageUtils.cropBitmap(bitmap, rightRegion);
-                    bitmap2 = ImageUtils.cropBitmap(bitmap, leftRegion);
-                    bitmap3 = ImageUtils.cropBitmap(bitmap, topRegion);
-                    bitmapSelf = ImageUtils.cropBitmap(bitmap, selfRegion);
-                }
-
-                if (bitmap1 != null && bitmap2 != null && bitmap3 != null && bitmapSelf != null) {
-
-                    int[] matches1;
-                    int[] matches2;
-                    int[] matches3;
-                    int[] matchesSelf;
-                    if (fullCardTemplatesReady) {
-                        player1Matches = CardTemplateMatcher.recognize(
-                                bitmap1, cardTemplateRecognizer, 0.78);
-                        player2Matches = CardTemplateMatcher.recognize(
-                                bitmap2, cardTemplateRecognizer, 0.78);
-                        player3Matches = CardTemplateMatcher.recognize(
-                                bitmap3, cardTemplateRecognizer, 0.78);
-                        selfPlayedMatches = CardTemplateMatcher.recognize(
-                                bitmapSelf, cardTemplateRecognizer, 0.78);
-                        matches1 = toRankCounts(player1Matches);
-                        matches2 = toRankCounts(player2Matches);
-                        matches3 = toRankCounts(player3Matches);
-                        matchesSelf = toRankCounts(selfPlayedMatches);
-                    } else {
-                        matches1 = CardDetectionUtil.findMatches(
-                                context, bitmap1, 0.85, false, ratio);
-                        matches2 = CardDetectionUtil.findMatches(
-                                context, bitmap2, 0.85, false, ratio);
-                        matches3 = CardDetectionUtil.findMatches(
-                                context, bitmap3, 0.85, false, ratio);
-                        matchesSelf = CardDetectionUtil.findMatches(
-                                context, bitmapSelf, 0.85, false, ratio);
-                    }
-
-                    updateContent(getNewCards(player1Card, matches1));
-                    updateContent(getNewCards(player2Card, matches2));
-                    updateContent(getNewCards(player3Card, matches3));
-                    updateContent(getNewCards(selfPlayedCard, matchesSelf));
-
-                    player1Card = matches1;
-                    player2Card = matches2;
-                    player3Card = matches3;
-                    selfPlayedCard = matchesSelf;
-
-                    updatePlayerCard();
-                }
-
-            } catch (Exception e) {
-                Log.e(TAG, "截图识别失败", e);
-
+            } catch (RuntimeException e) {
+                fail("识别异常",e);
             } finally {
-                if (bitmap1 != null) bitmap1.recycle();
-                if (bitmap2 != null) bitmap2.recycle();
-                if (bitmap3 != null) bitmap3.recycle();
-                if (bitmapSelf != null) bitmapSelf.recycle();
-                if (bitmap != null) bitmap.recycle();
-
-                // 安排下一次截图
-                if (isScreenshotEnabled) {
-                    startScreenShot();
-                }
+                if (running && !destroyed) handler.postDelayed(this,time);
             }
         }
-    }, time);
-}
-    String[] name = {" ","A","2","3","4","5","6","7","8","9","10","J","Q","K","王"};
-
-    /**
-     * 更新界面上记牌器的显示，传入的参数为此次更新需要减点的点数
-     * @param value
-     */
-    public void updateContent(int[] value){
-        // Keep the remaining-card calculation internally, but do not display
-        // the rank-count strip: the overlay is reserved for four player records.
-        for (int i = 1; i < 15; i++) {
-            cardCounts[i] -= value[i];
-            if (cardCounts[i] < 0) cardCounts[i] = 0;
-        }
-    }
-
-    /**
-     * 更新玩家当前的出牌数，以及当前时间
-     */
-public void updatePlayerCard() {
-    if (Looper.myLooper() != Looper.getMainLooper()) {
-        mainHandler.post(this::updatePlayerCard);
-        return;
-    }
-    if (floatView == null) return;
-    StringBuilder s1 = new StringBuilder();
-    StringBuilder s2 = new StringBuilder();
-    StringBuilder s3 = new StringBuilder();
-
-    for (int i = 1; i < 15; i++) {
-        for (int j = 0; j < player1Card[i]; j++) {
-            s1.append(name[i]);
-        }
-
-        for (int j = 0; j < player2Card[i]; j++) {
-            s2.append(name[i]);
-        }
-
-        for (int j = 0; j < player3Card[i]; j++) {
-            s3.append(name[i]);
-        }
-    }
-
-    if (fullCardTemplatesReady) {
-        s1 = new StringBuilder(formatCards(player1Matches));
-        s2 = new StringBuilder(formatCards(player2Matches));
-        s3 = new StringBuilder(formatCards(player3Matches));
-    }
-    if (s1.length() == 0) s1.append("空");
-    if (s2.length() == 0) s2.append("空");
-    if (s3.length() == 0) s3.append("空");
-
-    TextView textView1 = floatView.findViewById(R.id.player1);
-    TextView textView2 = floatView.findViewById(R.id.player2);
-    TextView textView3 = floatView.findViewById(R.id.player3);
-    TextView textView4 = floatView.findViewById(R.id.player4);
-
-    String selfText = "空";
-    if (fullCardTemplatesReady) {
-        selfText = formatCards(selfPlayedMatches);
-    } else {
-        StringBuilder own = new StringBuilder();
-        for (int i = 1; i < 15; i++) {
-            for (int j = 0; j < selfPlayedCard[i]; j++) own.append(name[i]);
-        }
-        if (own.length() > 0) selfText = own.toString();
-    }
-
-    // Display order: self, next player (left seat), opposite player, previous player (right seat).
-    textView1.setText("自己：" + selfText);
-    textView2.setText("下家：" + s2);
-    textView3.setText("对家：" + s3);
-    textView4.setText("上家：" + s1);
-
-    TextView statusView = floatView.findViewById(R.id.textView);
-    statusView.setText(isScreenshotEnabled ? "●" : "○");
-}
-    private int[] toRankCounts(List<CardMatchResult> matches) {
-        int[] counts = new int[15];
-        if (matches == null) return counts;
-        for (CardMatchResult match : matches) {
-            if (match == null || match.cardCode == null) continue;
-            String code = match.cardCode;
-            if ("BJ".equals(code) || "RJ".equals(code)) {
-                counts[14]++;
-                continue;
-            }
-            String rank = code.length() > 1 ? code.substring(1) : code;
-            int index;
-            switch (rank) {
-                case "A": index = 1; break;
-                case "2": index = 2; break;
-                case "3": index = 3; break;
-                case "4": index = 4; break;
-                case "5": index = 5; break;
-                case "6": index = 6; break;
-                case "7": index = 7; break;
-                case "8": index = 8; break;
-                case "9": index = 9; break;
-                case "10": index = 10; break;
-                case "J": index = 11; break;
-                case "Q": index = 12; break;
-                case "K": index = 13; break;
-                case "BJ":
-                case "RJ": index = 14; break;
-                default: index = 0; break;
-            }
-            if (index > 0) counts[index]++;
-        }
-        return counts;
-    }
+    };
 
     private String formatCards(List<CardMatchResult> matches) {
         if (matches == null || matches.isEmpty()) return "空";
@@ -678,48 +429,26 @@ public void updatePlayerCard() {
         return result.toString();
     }
 
-    // 在需要停止截图的地方调用此方法
-    private void stopScreenShot() {
-        if(isScreenshotEnabled){
-            isScreenshotEnabled = false;
-            handler.removeCallbacksAndMessages(null);
-            TextView textView1 = floatView.findViewById(getResources().getIdentifier("stopButton", "id", getPackageName()));
-            textView1.setText("继续");
-        }else {
-            isScreenshotEnabled = true;
-            TextView textView1 = floatView.findViewById(getResources().getIdentifier("stopButton", "id", getPackageName()));
-            textView1.setText("停止");
-            startScreenShot();
-        }
-    }
     @Override
     public void onDestroy() {
-        isScreenshotEnabled = false;
-        handler.removeCallbacksAndMessages(null);
+        destroyed = true;
         mainHandler.removeCallbacksAndMessages(null);
-        if (screenshotThread != null) {
-            screenshotThread.quitSafely();
-            screenshotThread = null;
-        }
-        if (mVirtualDisplay != null) {
-            mVirtualDisplay.release();
-            mVirtualDisplay = null;
-        }
-        if (mImageReader != null) {
-            mImageReader.close();
-            mImageReader = null;
-        }
-        if (mMediaProjection != null) {
+        handler.removeCallbacksAndMessages(null);
+        // Close the reader only after any frame currently being inspected is released.
+        handler.post(() -> {
             try {
-                mMediaProjection.stop();
-            } catch (Exception ignored) {
+                if (mMediaProjection != null) {
+                    mMediaProjection.unregisterCallback(projectionCallback);
+                    mMediaProjection.stop();
+                }
+            } catch (RuntimeException e) {
+                Log.w(TAG,"停止屏幕共享失败",e);
+            } finally {
+                if (mVirtualDisplay != null) mVirtualDisplay.release();
+                if (mImageReader != null) mImageReader.close();
+                screenshotThread.quitSafely();
             }
-            mMediaProjection = null;
-        }
-        if (cardTemplateRecognizer != null) {
-            cardTemplateRecognizer.releaseTemplates();
-            cardTemplateRecognizer = null;
-        }
+        });
         if (floatView != null && windowManager != null) {
             try {
                 if (floatView.getParent() != null) windowManager.removeView(floatView);
