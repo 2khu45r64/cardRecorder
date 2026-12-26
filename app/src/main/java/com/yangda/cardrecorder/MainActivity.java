@@ -196,6 +196,8 @@ public class MainActivity extends AppCompatActivity {
         }
         if (image == null) return "读取失败，请选择原始截图";
         try {
+            if (((TableImage)image::getPixel).settlement(image.getWidth(),image.getHeight()))
+                return "已识别单局结算页，实时记牌时将自动清空四家记录";
             CardTemplateRecognizer reader = new CardTemplateRecognizer(getApplicationContext());
             TrumpSuit trump = reader.bid(image);
             String heading = "主花色  " + (trump == TrumpSuit.UNKNOWN ? "未识别" : trump.symbol);

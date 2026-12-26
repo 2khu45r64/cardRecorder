@@ -71,6 +71,7 @@ public class FloatingWindowService extends Service {
     private TextView hiddenToggle;
     private WindowManager.LayoutParams hiddenToggleParams;
     private boolean overlayVisible = true;
+    private boolean onScoreSheet;
     private int emptyFrameCount = 0;
     private int time;
     private HandlerThread screenshotThread;
@@ -569,6 +570,18 @@ public class FloatingWindowService extends Service {
                 } else {
                     emptyFrameCount = 0;
                     frameNumber = (frameNumber + 1) % 1000;
+                    if (CardTemplateRecognizer.settlement(frame)) {
+                        if (!onScoreSheet) {
+                            tracker.reset();
+                            deals.reset();
+                            bid.reset();
+                            render();
+                            status("本局结束，已清空","暂停");
+                        }
+                        onScoreSheet = true;
+                        return;
+                    }
+                    onScoreSheet = false;
                     if (deals.observe(recognizer.hand(frame),tracker.longestHistory())) {
                         tracker.newDeal();
                         bid.reset();

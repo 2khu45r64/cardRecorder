@@ -68,6 +68,21 @@ final class CardTemplateRecognizer {
         }
     }
 
+    private static TableImage source(Image frame, int left, int top) {
+        Image.Plane plane = frame.getPlanes()[0];
+        ByteBuffer src = plane.getBuffer();
+        int stride=plane.getRowStride(), step=plane.getPixelStride();
+        int base=src.position()+top*stride+left*step;
+        return (x,y) -> {
+            int p=base+y*stride+x*step;
+            return ((src.get(p)&255)<<16) | ((src.get(p+1)&255)<<8) | (src.get(p+2)&255);
+        };
+    }
+
+    static boolean settlement(Image frame) {
+        return source(frame,0,0).settlement(frame.getWidth(),frame.getHeight());
+    }
+
     List<CardMatchResult> read(Image image, int region) {
         int[] bounds = ScreenRegionMapper.getRegion(region,image.getWidth(),image.getHeight());
         int w = bounds[2]-bounds[0], h = bounds[3]-bounds[1];
@@ -90,7 +105,9 @@ final class CardTemplateRecognizer {
             }
         }
         edgeCount = edges;
-        return matcher.recognize(pixels,w,h,ScreenRegionMapper.scale(image.getWidth(),image.getHeight()));
+        List<CardMatchResult> cards = matcher.recognize(pixels,w,h,ScreenRegionMapper.scale(image.getWidth(),image.getHeight()));
+        source(image,bounds[0],bounds[1]).verifyJokers(cards);
+        return cards;
     }
 
     // Raw horizontal contrast transitions, before thumbnail scaling. Not a card count.
@@ -115,7 +132,9 @@ final class CardTemplateRecognizer {
                 pixels[y*w+x] = CardTemplateMatcher.ink(c>>16&255,green,c&255);
             }
         }
-        return matcher.recognize(pixels,w,h,ScreenRegionMapper.scale(image.getWidth(),image.getHeight()));
+        List<CardMatchResult> cards = matcher.recognize(pixels,w,h,ScreenRegionMapper.scale(image.getWidth(),image.getHeight()));
+        ((TableImage)(x,y) -> image.getPixel(bounds[0]+x,bounds[1]+y)).verifyJokers(cards);
+        return cards;
     }
 
     private final int[] handSample = new int[654*130];
