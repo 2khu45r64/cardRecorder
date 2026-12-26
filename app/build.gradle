@@ -11,8 +11,8 @@ android {
         minSdk 26
         targetSdk 33
         manifestPlaceholders = [recorderLabel: '@string/app_name']
-        versionCode 12
-        versionName "1.11"
+        versionCode 13
+        versionName "1.12"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -20,12 +20,16 @@ android {
     // Keep the legacy point-only detector in source control without shipping OpenCV.
     sourceSets.main.java.exclude '**/CardDetectionUtil.java'
 
+    // Stability builds omit licensing entirely. Keep the issuer and old preferences intact.
+    sourceSets.main.java.exclude '**/Activation.java', '**/License.java'
+    sourceSets.test.java.exclude '**/LicenseTest.java'
+
     buildTypes {
         debug {
             if (project.hasProperty('isolatedTest')) {
                 applicationIdSuffix '.mobiletest16'
                 versionNameSuffix '-mobiletest'
-                manifestPlaceholders = [recorderLabel: '二七王测试版 1.11']
+                manifestPlaceholders = [recorderLabel: '二七王测试版 1.12']
             }
         }
         release {

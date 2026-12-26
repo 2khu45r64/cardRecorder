@@ -4,9 +4,7 @@ import static android.content.ContentValues.TAG;
 
 import androidx.appcompat.app.AppCompatActivity;
 
-import android.app.AlertDialog;
 import android.content.Context;
-import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.media.projection.MediaProjectionManager;
@@ -31,47 +29,32 @@ import java.io.InputStream;
 import java.io.IOException;
 
 public class MainActivity extends AppCompatActivity {
-    private AlertDialog dialog;
-    private Activation activation;
-
-    private boolean authorized() {
-        boolean ok = activation.refresh();
-        ((TextView)findViewById(R.id.accessStatus)).setText(activation.status);
-        findViewById(R.id.init).setEnabled(ok);
-        findViewById(R.id.pickScreenshot).setEnabled(ok);
-        return ok;
-    }
+    private CaptureStart launch;
+    private final Runnable refresh = this::refreshOverlay;
 
     @Override protected void onResume() {
         super.onResume();
-        authorized();
+        refreshOverlay();
+        // Some devices publish the permission change after returning from Settings.
+        findViewById(R.id.init).postDelayed(refresh,800);
+    }
+
+    @Override protected void onPause() {
+        findViewById(R.id.init).removeCallbacks(refresh);
+        super.onPause();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        out.putBoolean("sharingRequest",launch.pending());
+        super.onSaveInstanceState(out);
     }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
-        activation = new Activation(this);
-        Button code = findViewById(R.id.deviceCode);
-        code.setText("复制设备码  " + activation.device);
-        code.setEnabled(!activation.device.isEmpty());
-        code.setOnClickListener(v -> {
-            getSystemService(android.content.ClipboardManager.class).setPrimaryClip(
-                    android.content.ClipData.newPlainText("设备码",activation.device));
-            Toast.makeText(this,"设备码已复制",Toast.LENGTH_SHORT).show();
-        });
-        EditText input = findViewById(R.id.licenseInput);
-        findViewById(R.id.activate).setOnClickListener(v -> {
-            try {
-                activation.activate(input.getText().toString());
-                input.setText("");
-                Toast.makeText(this,"已激活 · " + activation.status,Toast.LENGTH_LONG).show();
-            } catch (IllegalArgumentException e) {
-                input.setError(e.getMessage());
-                input.requestFocus();
-            }
-            authorized();
-        });
+        launch = new CaptureStart(savedInstanceState != null && savedInstanceState.getBoolean("sharingRequest"));
+        findViewById(R.id.overlaySettings).setOnClickListener(v -> openOverlaySettings());
         try {
             showLastExit();
         } catch (RuntimeException error) {
@@ -80,13 +63,7 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.pickScreenshot).setOnClickListener(v ->
                 startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT)
                         .addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), PICK_SCREENSHOT));
-        Button initButton = findViewById(R.id.init);
-        initButton.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-               if (authorized()) initMediaProjectionManager();
-            }
-        });
+        findViewById(R.id.init).setOnClickListener(v -> startRecording());
 
         SharedPreferences sharedPreferences = getSharedPreferences("MySettings", Context.MODE_PRIVATE);
         int time = sharedPreferences.getInt("time", 180);
@@ -141,38 +118,33 @@ public class MainActivity extends AppCompatActivity {
         if (!reason.isEmpty()) Toast.makeText(this, reason.trim(), Toast.LENGTH_LONG).show();
     }
 
-    private void requestOverlayDisplayPermission() {
-        AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        builder.setCancelable(true);
-        builder.setTitle("需要打开悬浮窗权限");
-        builder.setMessage("在系统设置中为本应用打开悬浮窗权限,或允许该应用显示在其他应用上层。");
-        builder.setPositiveButton("打开设置", new DialogInterface.OnClickListener() {
-            @Override
-            public void onClick(DialogInterface dialog, int which) {
-                Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()));
-                startActivityForResult(intent, RESULT_OK);
+    private void openOverlaySettings() {
+        Uri app = Uri.parse("package:" + getPackageName());
+        try {
+            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,app));
+        } catch (android.content.ActivityNotFoundException | SecurityException e) {
+            try {
+                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,app));
+            } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+                Toast.makeText(this,"请在系统设置中为本应用允许显示悬浮窗",Toast.LENGTH_LONG).show();
             }
-        });
-        dialog = builder.create();
-        dialog.show();
-    }
-
-    /**
-     * 检查是否已经打开悬浮窗权限
-     * @return
-     */
-    private boolean checkOverlayDisplayPermission() {
-        if (Build.VERSION.SDK_INT > Build.VERSION_CODES.M) {
-            if (!Settings.canDrawOverlays(this)) {
-                return false;
-            } else {
-                return true;
-            }
-        } else {
-            return true;
         }
     }
-    MediaProjectionManager mediaProjectionManager;
+
+    private void refreshOverlay() {
+        boolean allowed = Settings.canDrawOverlays(this);
+        boolean active = FloatingWindowService.hasSession();
+        TextView state = findViewById(R.id.overlayStatus);
+        state.setText(!allowed ? "未检测到悬浮窗权限。请在设置中选择「" +
+                getApplicationInfo().loadLabel(getPackageManager()) + "」，允许显示在其他应用上层后返回。" :
+                active ? "屏幕共享进行中，可直接恢复悬浮窗。" :
+                "悬浮窗权限已开启。启动时请确认系统的屏幕共享请求。");
+        findViewById(R.id.overlaySettings).setVisibility(allowed ? View.GONE : View.VISIBLE);
+        Button start = findViewById(R.id.init);
+        start.setEnabled(!launch.pending());
+        start.setText(!allowed ? "重新检测悬浮窗权限" : active ? "恢复悬浮窗" : "启动实时记牌");
+    }
+
     private static final int PICK_SCREENSHOT = 19;
 
     private CharSequence checkScreenshot(Uri uri) throws IOException {
@@ -235,36 +207,64 @@ public class MainActivity extends AppCompatActivity {
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 report.setText(result);
-                authorized();
+                picker.setEnabled(true);
             });
         }, "ScreenshotCheck").start();
     }
 
     public static final int REQUEST_MEDIA_PROJECTION = 18;
 
-    private void initMediaProjectionManager() {
-        if (!checkOverlayDisplayPermission()) {
-            requestOverlayDisplayPermission();
+    private void startRecording() {
+        CaptureStart.Action action = launch.tap(Settings.canDrawOverlays(this),FloatingWindowService.hasSession());
+        if (action == CaptureStart.Action.WAIT) return;
+        if (action == CaptureStart.Action.CHECK_PERMISSION) {
+            refreshOverlay();
+            Toast.makeText(this,"暂未检测到权限，请核对设置中的应用名称",Toast.LENGTH_SHORT).show();
             return;
         }
-        mediaProjectionManager = (MediaProjectionManager)getSystemService(Context.MEDIA_PROJECTION_SERVICE);
-        startActivityForResult(mediaProjectionManager.createScreenCaptureIntent(), REQUEST_MEDIA_PROJECTION);
+        if (action == CaptureStart.Action.RESTORE) {
+            if (FloatingWindowService.restoreSession()) finish();
+            else refreshOverlay();
+            return;
+        }
+        refreshOverlay();
+        try {
+            MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
+            startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_MEDIA_PROJECTION);
+        } catch (RuntimeException e) {
+            launch.finishRequest(false,false);
+            refreshOverlay();
+            Log.e(TAG,"无法请求屏幕共享",e);
+            Toast.makeText(this,"无法启动系统屏幕共享",Toast.LENGTH_LONG).show();
+        }
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (!authorized()) return;
         if (requestCode == PICK_SCREENSHOT && resultCode == RESULT_OK && data != null && data.getData() != null) {
             inspect(data.getData());
             return;
         }
-        if (requestCode == REQUEST_MEDIA_PROJECTION && resultCode == RESULT_OK && data != null) {
+        if (requestCode == REQUEST_MEDIA_PROJECTION) {
+            boolean proceed = launch.finishRequest(resultCode == RESULT_OK && data != null,
+                    Settings.canDrawOverlays(this));
+            refreshOverlay();
+            if (!proceed) return;
+            if (FloatingWindowService.restoreSession()) {
+                finish();
+                return;
+            }
             Intent intent = new Intent(MainActivity.this, FloatingWindowService.class);
             intent.putExtra("code", resultCode);
             intent.putExtra("data", data);
-            startForegroundService(intent);
-            finish();
+            try {
+                startForegroundService(intent);
+                finish();
+            } catch (RuntimeException e) {
+                Log.e(TAG,"无法启动记牌服务",e);
+                Toast.makeText(this,"记牌服务启动失败，请检查系统限制",Toast.LENGTH_LONG).show();
+            }
         }
     }
 }

@@ -70,7 +70,23 @@ public class FloatingWindowService extends Service {
     private MediaProjection.Callback projectionCallback;
     private TextView hiddenToggle;
     private WindowManager.LayoutParams hiddenToggleParams;
-    private boolean overlayVisible = true;
+    private boolean overlayVisible;
+
+    // Activity and service share the process main thread. Never store or reuse a consent Intent.
+    private static java.lang.ref.WeakReference<FloatingWindowService> session =
+            new java.lang.ref.WeakReference<>(null);
+
+    static boolean hasSession() {
+        FloatingWindowService current = session.get();
+        return current != null && !current.destroyed && current.mMediaProjection != null;
+    }
+
+    static boolean restoreSession() {
+        FloatingWindowService current = session.get();
+        if (current == null || current.destroyed || current.mMediaProjection == null) return false;
+        current.showOverlay();
+        return true;
+    }
     private boolean onScoreSheet;
     private int emptyFrameCount = 0;
     private int time;
@@ -103,7 +119,6 @@ public class FloatingWindowService extends Service {
         floatWindowLayoutParam.y = 0;
         SharedPreferences sharedPreferences = getSharedPreferences("MySettings", Context.MODE_PRIVATE);
         time = Math.max(150, sharedPreferences.getInt("time", 180));
-        windowManager.addView(floatView, floatWindowLayoutParam);
         createHiddenToggle();
         //触摸移动悬浮框
         floatView.setOnTouchListener(new View.OnTouchListener() {
@@ -206,6 +221,8 @@ public class FloatingWindowService extends Service {
             overlayVisible = true;
         } catch (Exception e) {
             Log.e(TAG, "显示悬浮窗失败", e);
+            android.widget.Toast.makeText(this,"系统拒绝显示悬浮窗，请检查本应用的悬浮窗权限",android.widget.Toast.LENGTH_LONG).show();
+            stopSelf();
         }
     }
 
@@ -222,8 +239,10 @@ public class FloatingWindowService extends Service {
     @Override
     public int onStartCommand(final Intent intent, int flags, int startId) {
         createNotificationChannel();
-        mainHandler.removeCallbacks(checkAccess);
-        if (!validateAccess()) return START_NOT_STICKY;
+        if (!android.provider.Settings.canDrawOverlays(this)) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (mMediaProjection != null) {
             showOverlay();
             return START_NOT_STICKY;
@@ -292,6 +311,8 @@ public class FloatingWindowService extends Service {
             }
         };
         mMediaProjection.registerCallback(projectionCallback, handler);
+        showOverlay();
+        if (overlayVisible) session = new java.lang.ref.WeakReference<>(this);
         Log.i(TAG, "MediaProjection created and callback registered");
         return START_NOT_STICKY;
     }
@@ -522,35 +543,9 @@ public class FloatingWindowService extends Service {
         return true;
     }
 
-    private final Runnable checkAccess = () -> validateAccess();
-
-    private boolean validateAccess() {
-        Activation access = new Activation(this);
-        if (access.license == null) {
-            android.widget.Toast.makeText(this,access.status,android.widget.Toast.LENGTH_LONG).show();
-            stopSelf();
-            return false;
-        }
-        expiresAt = access.license.expires;
-        if (expiresAt != Long.MAX_VALUE) {
-            mainHandler.postDelayed(checkAccess,Math.max(1L,
-                    Math.min(30000L,expiresAt-System.currentTimeMillis())));
-        }
-        return true;
-    }
-
-    private volatile long expiresAt;
-
     private final Runnable scan = new Runnable() {
         @Override public void run() {
             if (!running || destroyed) return;
-            if (System.currentTimeMillis() >= expiresAt) {
-                mainHandler.post(() -> {
-                    mainHandler.removeCallbacks(checkAccess);
-                    if (!destroyed && validateAccess()) handler.post(scan);
-                });
-                return;
-            }
             long tick = android.os.SystemClock.uptimeMillis();
             try (Image frame = mImageReader.acquireLatestImage()) {
                 if (!contentVisible) {
@@ -615,6 +610,7 @@ public class FloatingWindowService extends Service {
     @Override
     public void onDestroy() {
         destroyed = true;
+        if (session.get() == this) session.clear();
         mainHandler.removeCallbacksAndMessages(null);
         handler.removeCallbacksAndMessages(null);
         // Close the reader only after any frame currently being inspected is released.
