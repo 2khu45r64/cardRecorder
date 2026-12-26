@@ -74,13 +74,67 @@ final class CardTemplateRecognizer {
         Image.Plane plane = image.getPlanes()[0];
         ByteBuffer src = plane.getBuffer();
         int stride = plane.getPixelStride();
+        int edges = 0;
         for (int y = 0; y < h; y++) {
             int offset = src.position() + (bounds[1]+y)*plane.getRowStride() + bounds[0]*stride;
+            int last = 0;
             for (int x = 0; x < w; x++, offset += stride) {
-                pixels[y*w+x] = CardTemplateMatcher.ink(src.get(offset)&255,
-                        src.get(offset+1)&255,src.get(offset+2)&255);
+                int green = src.get(offset+1)&255;
+                if (x > 0 && Math.abs(last-green) >= 48) edges++;
+                last = green;
+                pixels[y*w+x] = CardTemplateMatcher.ink(src.get(offset)&255,green,src.get(offset+2)&255);
+            }
+        }
+        edgeCount = edges;
+        return matcher.recognize(pixels,w,h,ScreenRegionMapper.scale(image.getWidth(),image.getHeight()));
+    }
+
+    // Raw horizontal contrast transitions, before thumbnail scaling. Not a card count.
+    private int edgeCount;
+    int edgeCount() { return edgeCount; }
+
+    List<CardMatchResult> readBitmap(Bitmap image, int region) {
+        int[] bounds = ScreenRegionMapper.getRegion(region,image.getWidth(),image.getHeight());
+        int w = bounds[2]-bounds[0], h = bounds[3]-bounds[1];
+        if (pixels.length < w*h) pixels = new byte[w*h];
+        int[] row = new int[w];
+        edgeCount = 0;
+        for (int y = 0; y < h; y++) {
+            image.getPixels(row,0,w,bounds[0],bounds[1]+y,w,1);
+            int last = 0;
+            for (int x = 0; x < w; x++) {
+                int c = row[x], green = (c>>8)&255;
+                if (x > 0 && Math.abs(last-green) >= 48) edgeCount++;
+                last = green;
+                pixels[y*w+x] = CardTemplateMatcher.ink(c>>16&255,green,c&255);
             }
         }
         return matcher.recognize(pixels,w,h,ScreenRegionMapper.scale(image.getWidth(),image.getHeight()));
     }
+
+    static String formatCards(List<CardMatchResult> matches) {
+        if (matches == null || matches.isEmpty()) return "空";
+        StringBuilder result = new StringBuilder();
+        for (CardMatchResult match : matches) {
+            if (result.length() > 0) result.append(" ");
+            String code = match.cardCode;
+            if ("BJ".equals(code)) result.append("大王");
+            else if ("RJ".equals(code)) result.append("小王");
+            else {
+                String suit = code.substring(0, 1);
+                String rank = code.substring(1);
+                String symbol;
+                switch (suit) {
+                    case "C": symbol = "♣"; break;
+                    case "D": symbol = "♦"; break;
+                    case "H": symbol = "♥"; break;
+                    case "S": symbol = "♠"; break;
+                    default: symbol = suit; break;
+                }
+                result.append(symbol).append(rank);
+            }
+        }
+        return result.toString();
+    }
+
 }

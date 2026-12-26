@@ -24,7 +24,11 @@ import android.app.ActivityManager;
 import android.app.ApplicationExitInfo;
 import java.util.List;
 
-import java.util.Objects;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.widget.TextView;
+import java.io.InputStream;
+import java.io.IOException;
 
 public class MainActivity extends AppCompatActivity {
     private AlertDialog dialog;
@@ -37,7 +41,9 @@ public class MainActivity extends AppCompatActivity {
         } catch (RuntimeException error) {
             Log.w(TAG, "无法读取上次退出原因", error);
         }
-        if (!checkOverlayDisplayPermission()) requestOverlayDisplayPermission();
+        findViewById(R.id.pickScreenshot).setOnClickListener(v ->
+                startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), PICK_SCREENSHOT));
         Button initButton = findViewById(R.id.init);
         initButton.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -131,6 +137,68 @@ public class MainActivity extends AppCompatActivity {
         }
     }
     MediaProjectionManager mediaProjectionManager;
+    private static final int PICK_SCREENSHOT = 19;
+
+    private String checkScreenshot(Uri uri) throws IOException {
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inJustDecodeBounds = true;
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            BitmapFactory.decodeStream(in,null,options);
+        }
+        if (options.outWidth <= options.outHeight || options.outHeight <= 0) {
+            return "请选完整的横屏游戏截图";
+        }
+        options.inJustDecodeBounds = false;
+        options.inSampleSize = 1;
+        while (options.outWidth / options.inSampleSize > 4096 ||
+                (long)options.outWidth * options.outHeight / options.inSampleSize / options.inSampleSize > 8000000L) {
+            options.inSampleSize *= 2;
+        }
+        Bitmap image;
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            image = BitmapFactory.decodeStream(in,null,options);
+        }
+        if (image == null) return "读取失败，请选择原始截图";
+        try {
+            CardTemplateRecognizer reader = new CardTemplateRecognizer(getApplicationContext());
+            int[] seats = {ScreenRegionMapper.SELF_PLAYED, ScreenRegionMapper.LEFT_PLAYER,
+                    ScreenRegionMapper.TOP_PLAYER, ScreenRegionMapper.RIGHT_PLAYER};
+            String[] labels = {"自己","左侧","对家","右侧"};
+            StringBuilder result = new StringBuilder("图片  " + image.getWidth() + "×" + image.getHeight());
+            for (int i = 0; i < seats.length; i++) {
+                List<CardMatchResult> cards = reader.readBitmap(image,seats[i]);
+                result.append("\n").append(labels[i]).append("   ")
+                        .append(CardTemplateRecognizer.formatCards(cards))
+                        .append("      边缘 ").append(reader.edgeCount());
+            }
+            return result.toString();
+        } finally {
+            image.recycle();
+        }
+    }
+
+    private void inspect(Uri uri) {
+        TextView report = findViewById(R.id.report);
+        View picker = findViewById(R.id.pickScreenshot);
+        picker.setEnabled(false);
+        report.setText("正在读取截图…");
+        new Thread(() -> {
+            String message;
+            try {
+                message = checkScreenshot(uri);
+            } catch (Exception e) {
+                Log.e(TAG, "截图自检失败", e);
+                message = "自检失败：" + e.getClass().getSimpleName();
+            }
+            String result = message;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                report.setText(result);
+                picker.setEnabled(true);
+            });
+        }, "ScreenshotCheck").start();
+    }
+
     public static final int REQUEST_MEDIA_PROJECTION = 18;
 
     private void initMediaProjectionManager() {
@@ -145,6 +213,10 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == PICK_SCREENSHOT && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            inspect(data.getData());
+            return;
+        }
         if (requestCode == REQUEST_MEDIA_PROJECTION && resultCode == RESULT_OK && data != null) {
             Intent intent = new Intent(MainActivity.this, FloatingWindowService.class);
             intent.putExtra("code", resultCode);

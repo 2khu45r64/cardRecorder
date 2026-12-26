@@ -516,8 +516,8 @@ public class FloatingWindowService extends Service {
                     for (int i = 0; i < seats.length; i++) {
                         List<CardMatchResult> cards = recognizer.read(frame,seats[i]);
                         count += cards.size();
-                        String value = cards.isEmpty() ? null : formatCards(cards);
-                        if (values != null) values[i] = value == null ? "未匹配" : value;
+                        String value = cards.isEmpty() ? null : CardTemplateRecognizer.formatCards(cards);
+                        if (values != null) values[i] = (value == null ? "空" : value) + "  边缘" + recognizer.edgeCount();
                         tracker.observe(i, value);
                     }
                     render();
@@ -532,31 +532,6 @@ public class FloatingWindowService extends Service {
             }
         }
     };
-
-    private String formatCards(List<CardMatchResult> matches) {
-        if (matches == null || matches.isEmpty()) return "空";
-        StringBuilder result = new StringBuilder();
-        for (CardMatchResult match : matches) {
-            if (result.length() > 0) result.append(" ");
-            String code = match.cardCode;
-            if ("BJ".equals(code)) result.append("大王");
-            else if ("RJ".equals(code)) result.append("小王");
-            else {
-                String suit = code.substring(0, 1);
-                String rank = code.substring(1);
-                String symbol;
-                switch (suit) {
-                    case "C": symbol = "♣"; break;
-                    case "D": symbol = "♦"; break;
-                    case "H": symbol = "♥"; break;
-                    case "S": symbol = "♠"; break;
-                    default: symbol = suit; break;
-                }
-                result.append(symbol).append(rank);
-            }
-        }
-        return result.toString();
-    }
 
     @Override
     public void onDestroy() {
