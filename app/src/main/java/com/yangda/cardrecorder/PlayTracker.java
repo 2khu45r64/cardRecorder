@@ -9,11 +9,13 @@ import java.util.Set;
 final class PlayTracker {
     static final int LIMIT = 12;
     private final List<Set<String>> pending = new ArrayList<>();
+    private final List<Set<String>> older = new ArrayList<>();
     private final List<Set<String>> history = new ArrayList<>();
 
     PlayTracker() {
         for (int i=0; i<4; i++) {
             pending.add(new LinkedHashSet<>());
+            older.add(new LinkedHashSet<>());
             history.add(new LinkedHashSet<>());
         }
     }
@@ -25,6 +27,7 @@ final class PlayTracker {
 
     void clearPending() {
         for (Set<String> row : pending) row.clear();
+        for (Set<String> row : older) row.clear();
     }
 
     void observe(int seat, List<CardMatchResult> cards) {
@@ -33,8 +36,11 @@ final class PlayTracker {
         Set<String> current = new LinkedHashSet<>();
         for (CardMatchResult card : cards) {
             current.add(card.cardCode);
-            if (previous.contains(card.cardCode) && row.size() < LIMIT) row.add(card.cardCode);
+            // A single dropped frame must not discard a short play.
+            if ((previous.contains(card.cardCode) || older.get(seat).contains(card.cardCode))
+                    && row.size() < LIMIT) row.add(card.cardCode);
         }
+        older.set(seat,previous);
         pending.set(seat,current);
     }
 

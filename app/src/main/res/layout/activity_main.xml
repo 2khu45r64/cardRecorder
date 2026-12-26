@@ -4,7 +4,7 @@
     <LinearLayout android:orientation="vertical" android:padding="22dp"
         android:layout_width="match_parent" android:layout_height="wrap_content">
         <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="二七王记牌器  1.5" android:textSize="22sp" android:textStyle="bold" />
+            android:text="二七王记牌器  1.6" android:textSize="22sp" android:textStyle="bold" />
         <Button android:id="@+id/init" android:layout_marginTop="14dp"
             android:layout_width="match_parent" android:layout_height="wrap_content"
             android:text="启动实时记牌" />

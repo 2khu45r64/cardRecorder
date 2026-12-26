@@ -7,8 +7,8 @@ public final class CardMatchResult {
     public final String cardCode;
 
     static String label(String code) {
-        if ("BJ".equals(code)) return "大王";
-        if ("RJ".equals(code)) return "小王";
+        if ("RJ".equals(code)) return "大王";
+        if ("BJ".equals(code)) return "小王";
         int index = "CDHS".indexOf(code.charAt(0));
         return index < 0 ? code : "♣♦♥♠".charAt(index) + code.substring(1);
     }

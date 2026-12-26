@@ -86,6 +86,38 @@ final class CardTemplateMatcher {
         String code;
         int color;
         boolean[] rank, suit;
+        float[] word;
+    }
+
+    // Each letter gets 10 rows. Average coverage instead of sampling only
+    // four pixels per letter, which lost thin strokes on smaller displays.
+    private static float[] verticalWord(byte[] pixels, int stride, Box box) {
+        final int cols = 10, rows = 50;
+        float[] grid = new float[cols*rows];
+        for (int y=0; y<rows; y++) {
+            int y0 = box.y+y*box.h()/rows;
+            int y1 = Math.max(y0+1,box.y+(y+1)*box.h()/rows);
+            for (int x=0; x<cols; x++) {
+                int x0 = box.x+x*box.w()/cols;
+                int x1 = Math.max(x0+1,box.x+(x+1)*box.w()/cols);
+                int ink = 0;
+                for (int v=y0; v<y1; v++)
+                    for (int u=x0; u<x1; u++)
+                        if (pixels[v*stride+u] == -box.color) ink++;
+                grid[y*cols+x] = (float)ink / ((x1-x0)*(y1-y0));
+            }
+        }
+        return grid;
+    }
+
+    private static double wordScore(float[] a, float[] b) {
+        double dot=0, aa=0, bb=0;
+        for (int i=0; i<a.length; i++) {
+            dot+=a[i]*b[i];
+            aa+=a[i]*a[i];
+            bb+=b[i]*b[i];
+        }
+        return dot/Math.sqrt(Math.max(1,aa*bb));
     }
 
     // Combine the two digits of 10 before comparing the rank.
@@ -127,6 +159,7 @@ final class CardTemplateMatcher {
         if (first == null || (s.suit == null && !code.equals("BJ") && !code.equals("RJ")))
             throw new IllegalArgumentException("Bad template " + code);
         s.rank = shape(pixels, w, first);
+        if (s.suit == null) s.word = verticalWord(pixels,w,first);
         samples.add(s);
     }
 
@@ -211,28 +244,32 @@ final class CardTemplateMatcher {
                 }
             }
         }
-        // Jokers use a vertical word instead of a rank and suit.
+        // Match the word against both typefaces. Only ink color determines
+        // which joker it is. Some phones merge neighboring vertical strokes.
         for (Box top : boxes) {
             if (top.w() < 5*scale || top.w() > 23*scale || top.h() < top.w()) continue;
             Box word = new Box(top.x,top.y,top.color);
             word.include(top.right,top.bottom);
-            int letters = 1;
+            int pieces=1;
             for (Box next : boxes) {
                 if (next.color != word.color || next.y <= word.bottom
-                        || next.y-word.bottom > top.w()*.65 || Math.abs(next.x-top.x)>top.w()*.3
-                        || Math.abs(next.w()-top.w())>top.w()*.4) continue;
-                letters++;
+                        || next.y-word.bottom > top.w()*.65 || Math.abs(next.x-top.x)>top.w()*.36
+                        || Math.abs(next.w()-top.w())>top.w()*.45) continue;
+                pieces++;
                 word.include(next.x,next.y);
                 word.include(next.right,next.bottom);
-                if (word.h() < 5.8*word.w() || word.h() > 9*word.w()) continue;
-                for (Sample s : samples) {
-                    if (s.suit != null || s.color != word.color) continue;
-                    double score = similarity(shape(pixels,w,word),s.rank);
-                    // Five separate, vertically aligned letters provide an extra shape check.
-                    if (score >= .78 || (letters == 5 && word.h() >= 7*word.w() && score >= .68))
-                        result.add(new CardMatchResult(s.code,score,word.x,word.y,word.w(),word.h()));
-                }
+                if (word.h()>170*scale || word.h()>10*word.w()) break;
             }
+            if (pieces<2 || pieces>6 || word.h()<98*scale || word.h()>170*scale
+                    || word.h()<6.0*word.w() || word.h()>10*word.w()) continue;
+            float[] grid=verticalWord(pixels,w,word);
+            double score=0;
+            for (Sample s : samples) {
+                if (s.word != null) score=Math.max(score,wordScore(grid,s.word));
+            }
+            if (score < (word.h()<72 ? .71 : .74)) continue;
+            String code = word.color == 2 ? "RJ" : "BJ";
+            result.add(new CardMatchResult(code,score,word.x,word.y,word.w(),word.h()));
         }
         result.sort(Comparator.comparingInt(m -> m.x));
         return result;

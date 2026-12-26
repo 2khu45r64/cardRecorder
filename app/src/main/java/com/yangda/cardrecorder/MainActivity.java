@@ -53,7 +53,7 @@ public class MainActivity extends AppCompatActivity {
         });
 
         SharedPreferences sharedPreferences = getSharedPreferences("MySettings", Context.MODE_PRIVATE);
-        int time = sharedPreferences.getInt("time", 350);
+        int time = sharedPreferences.getInt("time", 180);
         EditText editText = findViewById(R.id.editTextNumberSigned);
         editText.setText(String.valueOf(time));
 

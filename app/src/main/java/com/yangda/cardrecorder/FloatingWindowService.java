@@ -100,7 +100,7 @@ public class FloatingWindowService extends Service {
         floatWindowLayoutParam.x = 0;
         floatWindowLayoutParam.y = 0;
         SharedPreferences sharedPreferences = getSharedPreferences("MySettings", Context.MODE_PRIVATE);
-        time = Math.max(150, sharedPreferences.getInt("time", 350));
+        time = Math.max(150, sharedPreferences.getInt("time", 180));
         windowManager.addView(floatView, floatWindowLayoutParam);
         createHiddenToggle();
         //触摸移动悬浮框
@@ -432,6 +432,7 @@ public class FloatingWindowService extends Service {
             x += paint.measureText(prefix);
             for (String token : values[i].split(" +")) {
                 paint.setColor(bid.current().highlights(token) ? CardText.RED : 0xffffffff);
+                token = CardText.plainSuits(token);
                 canvas.drawText(token,x,116,paint);
                 x += paint.measureText(token + " ");
             }
@@ -510,7 +511,7 @@ public class FloatingWindowService extends Service {
         mainHandler.post(() -> {
             if (destroyed) return;
             TextView indicator = floatView.findViewById(R.id.trump);
-            indicator.setText("主" + suit.symbol);
+            indicator.setText(CardText.plainSuits("主" + suit.symbol));
             for (int i = 0; i < fields.length; i++) {
                 TextView field = floatView.findViewById(fields[i]);
                 field.setText(CardText.styled(labels[i] + snapshot[i],suit));
@@ -535,6 +536,7 @@ public class FloatingWindowService extends Service {
     private final Runnable scan = new Runnable() {
         @Override public void run() {
             if (!running || destroyed) return;
+            long tick = android.os.SystemClock.uptimeMillis();
             try (Image frame = mImageReader.acquireLatestImage()) {
                 if (!contentVisible) {
                     status("窗口不可见","停止");
@@ -571,7 +573,10 @@ public class FloatingWindowService extends Service {
             } catch (RuntimeException e) {
                 fail("识别异常",e);
             } finally {
-                if (running && !destroyed) handler.postDelayed(this,time);
+                if (running && !destroyed) {
+                    long elapsed = android.os.SystemClock.uptimeMillis() - tick;
+                    handler.postDelayed(this,Math.max(40L,time-elapsed));
+                }
             }
         }
     };

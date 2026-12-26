@@ -82,6 +82,24 @@ public class CardTemplateMatcherTest {
             assertEquals(code,1,cards.size());
             assertEquals(code,cards.get(0).cardCode);
         }
+        // The same glyphs must also classify correctly on a device with the other ink color.
+        for (String word : new String[]{"BJ","RJ"}) {
+            Corner source = deck.get(word);
+            for (int factor=1; factor<=2; factor++) {
+                int w=source.w*factor,h=source.h*factor;
+                byte[] recolored = new byte[w*h];
+                for (int y=0; y<h; y++) {
+                    for (int x=0; x<w; x++) {
+                        if (source.mask[y/factor*source.w+x/factor]!=0)
+                            recolored[y*w+x]=word.equals("BJ") ? CardTemplateMatcher.ink(163,5,7)
+                                    : CardTemplateMatcher.ink(14,12,16);
+                    }
+                }
+                List<CardMatchResult> read=matcher.recognize(recolored,w,h,h/150.0);
+                assertEquals(1,read.size());
+                assertEquals(word.equals("BJ") ? "RJ" : "BJ",read.get(0).cardCode);
+            }
+        }
         assertTrue(matcher.recognize(new byte[200*120],200,120,1).isEmpty());
         byte[] pair = new byte[200*120];
         deck.get("C10").paste(pair,0);
@@ -102,6 +120,7 @@ public class CardTemplateMatcherTest {
         List<CardMatchResult> three = java.util.Collections.singletonList(card("C3"));
         tracker.observe(0,three);
         tracker.observe(0,java.util.Collections.emptyList());
+        tracker.observe(0,java.util.Collections.emptyList());
         tracker.observe(0,three);
         assertEquals("空",tracker.snapshot()[0]);
         tracker.observe(0,three);
@@ -118,6 +137,26 @@ public class CardTemplateMatcherTest {
         assertArrayEquals(new String[]{"♣3 ♣8 ♥9","空","空","空"},tracker.snapshot());
         tracker.reset();
         assertEquals("空",tracker.snapshot()[0]);
+    }
+
+    @Test public void bothJokersStayDistinctAcrossOneMissedFrame() {
+        assertEquals("大王",CardMatchResult.label("RJ"));
+        assertEquals("小王",CardMatchResult.label("BJ"));
+        PlayTracker tracker = new PlayTracker();
+        List<CardMatchResult> black = java.util.Collections.singletonList(card("BJ"));
+        List<CardMatchResult> red = java.util.Collections.singletonList(card("RJ"));
+        tracker.observe(1,black);
+        tracker.observe(1,java.util.Collections.emptyList());
+        assertEquals("空",tracker.snapshot()[1]);
+        tracker.observe(1,black);
+        tracker.observe(1,red);
+        tracker.observe(1,red);
+        assertEquals("小王 大王",tracker.snapshot()[1]);
+        tracker.reset();
+        tracker.observe(1,black);
+        tracker.clearPending();
+        tracker.observe(1,black);
+        assertEquals("空",tracker.snapshot()[1]);
     }
 
     @Test public void keepTwelvePlaysForEachSeatInOrder() {
