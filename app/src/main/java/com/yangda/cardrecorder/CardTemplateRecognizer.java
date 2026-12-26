@@ -50,6 +50,23 @@ final class CardTemplateRecognizer {
         if (codes.size() != 54) throw new IOException("Loaded " + codes.size() + "/54");
     }
 
+    // Sample the same pixels as the recognizer, respecting the row padding on the phone.
+    static void sampleRegion(Image image, int region, int[] out, int width, int height) {
+        int[] bounds = ScreenRegionMapper.getRegion(region,image.getWidth(),image.getHeight());
+        Image.Plane plane = image.getPlanes()[0];
+        ByteBuffer src = plane.getBuffer();
+        for (int y = 0; y < height; y++) {
+            int row = bounds[1] + y*(bounds[3]-bounds[1])/height;
+            int start = src.position() + row*plane.getRowStride();
+            for (int x = 0; x < width; x++) {
+                int col = bounds[0] + x*(bounds[2]-bounds[0])/width;
+                int pos = start + col*plane.getPixelStride();
+                out[y*width+x] = 0xff000000 | ((src.get(pos)&255)<<16)
+                        | ((src.get(pos+1)&255)<<8) | (src.get(pos+2)&255);
+            }
+        }
+    }
+
     List<CardMatchResult> read(Image image, int region) {
         int[] bounds = ScreenRegionMapper.getRegion(region,image.getWidth(),image.getHeight());
         int w = bounds[2]-bounds[0], h = bounds[3]-bounds[1];

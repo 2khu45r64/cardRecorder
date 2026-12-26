@@ -12,6 +12,10 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.BitmapFactory;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.widget.ImageView;
 import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
@@ -57,6 +61,9 @@ public class FloatingWindowService extends Service {
     private boolean contentVisible = true;
     private String[] lastRendered;
     private boolean started;
+    private volatile boolean previewEnabled;
+    private final int[] thumbnail = new int[228*96];
+    private final String[] previewLabels = {"自己", "左侧", "对家", "右侧"};
     private MediaProjection.Callback projectionCallback;
     private TextView hiddenToggle;
     private WindowManager.LayoutParams hiddenToggleParams;
@@ -119,6 +126,24 @@ public class FloatingWindowService extends Service {
 
         Button toggleButton = floatView.findViewById(R.id.toggleButton);
         toggleButton.setOnClickListener(v -> hideOverlay());
+        floatView.findViewById(R.id.previewButton).setOnClickListener(v -> {
+            if (previewEnabled) {
+                setPreview(false);
+            } else {
+                handler.post(() -> {
+                    if (!running) {
+                        mainHandler.post(() -> {
+                            if (!destroyed) android.widget.Toast.makeText(this,
+                                    "请先开始或继续识别", android.widget.Toast.LENGTH_SHORT).show();
+                        });
+                    } else {
+                        mainHandler.post(() -> {
+                            if (!destroyed && overlayVisible) setPreview(true);
+                        });
+                    }
+                });
+            }
+        });
         Button startButton = floatView.findViewById(R.id.startButton);
         startButton.setOnClickListener(v -> handler.post(() -> begin(true)));
         Button stopButton = floatView.findViewById(R.id.stopButton);
@@ -158,6 +183,7 @@ public class FloatingWindowService extends Service {
     private void hideOverlay() {
         if (!overlayVisible || floatView == null) return;
         try {
+            setPreview(false);
             windowManager.removeView(floatView);
             overlayVisible = false;
             if (hiddenToggle != null && hiddenToggle.getParent() == null) {
@@ -362,9 +388,48 @@ public class FloatingWindowService extends Service {
         Log.i(TAG, "Capture " + w + "x" + h);
     }
 
+    private void setPreview(boolean enabled) {
+        previewEnabled = enabled;
+        ImageView view = floatView.findViewById(R.id.previewImage);
+        view.setImageDrawable(null);
+        view.setVisibility(enabled ? View.VISIBLE : View.GONE);
+        floatView.findViewById(R.id.records).setVisibility(enabled ? View.GONE : View.VISIBLE);
+        ((Button) floatView.findViewById(R.id.previewButton)).setText(enabled ? "记录" : "预览");
+    }
+
+    private void preview(Image frame, String[] values) {
+        if (!previewEnabled) return;
+        Bitmap strip = Bitmap.createBitmap(928,120,Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(strip);
+        canvas.drawColor(0xff151c24);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setTextSize(20);
+        paint.setColor(0xffffffff);
+        for (int i = 0; i < seats.length; i++) {
+            CardTemplateRecognizer.sampleRegion(frame,seats[i],thumbnail,228,96);
+            strip.setPixels(thumbnail,0,228,i*232,0,228,96);
+            canvas.drawText(previewLabels[i] + "  " + values[i],i*232+4,116,paint);
+        }
+        mainHandler.post(() -> {
+            if (!destroyed && previewEnabled) {
+                ((ImageView) floatView.findViewById(R.id.previewImage)).setImageBitmap(strip);
+            }
+        });
+    }
+
     private void status(String message, String button) {
+        status(message, button, false);
+    }
+
+    private void status(String message, String button, boolean liveFrame) {
+        boolean active = running;
         mainHandler.post(() -> {
             if (destroyed) return;
+            if (previewEnabled && !active) {
+                setPreview(false);
+            } else if (previewEnabled && !liveFrame) {
+                ((ImageView) floatView.findViewById(R.id.previewImage)).setImageDrawable(null);
+            }
             ((TextView) floatView.findViewById(R.id.textView)).setText(message);
             ((TextView) floatView.findViewById(R.id.stopButton)).setText(button);
         });
@@ -447,14 +512,18 @@ public class FloatingWindowService extends Service {
                     emptyFrameCount = 0;
                     frameNumber = (frameNumber + 1) % 1000;
                     int count = 0;
+                    String[] values = previewEnabled ? new String[seats.length] : null;
                     for (int i = 0; i < seats.length; i++) {
                         List<CardMatchResult> cards = recognizer.read(frame,seats[i]);
                         count += cards.size();
-                        tracker.observe(i, cards.isEmpty() ? null : formatCards(cards));
+                        String value = cards.isEmpty() ? null : formatCards(cards);
+                        if (values != null) values[i] = value == null ? "未匹配" : value;
+                        tracker.observe(i, value);
                     }
                     render();
+                    if (values != null) preview(frame,values);
                     status((count == 0 ? "未见牌" : count + "张") + " " + frameNumber
-                            + "\n" + frame.getWidth() + "×" + frame.getHeight(), "停止");
+                            + "\n" + frame.getWidth() + "×" + frame.getHeight(), "停止", true);
                 }
             } catch (RuntimeException e) {
                 fail("识别异常",e);

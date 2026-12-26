@@ -55,8 +55,28 @@
         android:textSize="10sp"
         android:maxLines="2" />
 
+    <Button
+        android:id="@+id/previewButton"
+        android:layout_width="50dp"
+        android:layout_height="match_parent"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
+        android:padding="0dp"
+        android:text="预览"
+        android:textSize="10sp" />
+
+    <ImageView
+        android:id="@+id/previewImage"
+        android:layout_width="0dp"
+        android:layout_weight="1"
+        android:layout_height="match_parent"
+        android:scaleType="fitCenter"
+        android:contentDescription="实时识别区，从左至右为自己、左侧、对家、右侧"
+        android:visibility="gone" />
+
     <!-- Four player records in a 2-row by 2-column grid. -->
     <GridLayout
+        android:id="@+id/records"
         android:layout_width="0dp"
         android:layout_height="match_parent"
         android:layout_weight="1"
