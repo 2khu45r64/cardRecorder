@@ -49,9 +49,7 @@ public class FloatingWindowService extends Service {
     private int LAYOUT_TYPE;
     private WindowManager.LayoutParams floatWindowLayoutParam;
     private CardTemplateRecognizer recognizer;
-    private final int[] seats = {ScreenRegionMapper.SELF_PLAYED, ScreenRegionMapper.LEFT_PLAYER,
-            ScreenRegionMapper.TOP_PLAYER, ScreenRegionMapper.RIGHT_PLAYER};
-    private final String[] labels = {"自己：", "下家：", "对家：", "上家："};
+    private final Seat[] seats = Seat.values();
     private final int[] fields = {R.id.player1, R.id.player2, R.id.player3, R.id.player4};
     private final TrumpSuit.State bid = new TrumpSuit.State();
     private TrumpSuit lastRenderedSuit;
@@ -66,7 +64,6 @@ public class FloatingWindowService extends Service {
     private volatile boolean started;
     private volatile boolean previewEnabled;
     private final int[] thumbnail = new int[228*96];
-    private final String[] previewLabels = {"自己", "左侧", "对家", "右侧"};
     private MediaProjection.Callback projectionCallback;
     private TextView hiddenToggle;
     private WindowManager.LayoutParams hiddenToggleParams;
@@ -437,10 +434,10 @@ public class FloatingWindowService extends Service {
         paint.setTextSize(20);
         paint.setColor(0xffffffff);
         for (int i = 0; i < seats.length; i++) {
-            CardTemplateRecognizer.sampleRegion(frame,seats[i],thumbnail,228,96);
+            CardTemplateRecognizer.sampleRegion(frame,seats[i].region,thumbnail,228,96);
             strip.setPixels(thumbnail,0,228,i*232,0,228,96);
             float x = i*232+4;
-            String prefix = previewLabels[i] + " ";
+            String prefix = seats[i].label + " ";
             paint.setColor(0xffffffff);
             canvas.drawText(prefix,x,116,paint);
             x += paint.measureText(prefix);
@@ -524,7 +521,7 @@ public class FloatingWindowService extends Service {
             indicator.setText(CardText.plainSuits("主" + suit.symbol));
             for (int i = 0; i < fields.length; i++) {
                 TextView field = floatView.findViewById(fields[i]);
-                field.setText(CardText.styled(labels[i] + snapshot[i].replace(' ','\u2009'),suit));
+                field.setText(CardText.styled(seats[i].label + "：" + snapshot[i].replace(' ','\u2009'),suit));
             }
         });
     }
@@ -586,14 +583,14 @@ public class FloatingWindowService extends Service {
                     int count = 0;
                     String[] values = previewEnabled ? new String[seats.length] : null;
                     for (int i = 0; i < seats.length; i++) {
-                        List<CardMatchResult> cards = recognizer.read(frame,seats[i]);
+                        List<CardMatchResult> cards = recognizer.read(frame,seats[i].region);
                         count += cards.size();
                         String value = cards.isEmpty() ? null : CardTemplateRecognizer.formatCards(cards);
                         if (values != null) values[i] = (value == null ? "空" : value) + "  边缘" + recognizer.edgeCount();
                         tracker.observe(i, cards);
                         // Confirm a brief top play before the clock covers it.
                         // Only accelerate the next scan, never the whole game.
-                        if (seats[i] == ScreenRegionMapper.TOP_PLAYER && tracker.awaitingConfirmation(i))
+                        if (seats[i] == Seat.OPPOSITE && tracker.awaitingConfirmation(i))
                             nextInterval = Math.min(time,85);
                     }
                     render();

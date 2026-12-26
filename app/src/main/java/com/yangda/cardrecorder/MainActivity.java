@@ -174,13 +174,10 @@ public class MainActivity extends AppCompatActivity {
             TrumpSuit trump = reader.bid(image);
             String heading = "主花色  " + (trump == TrumpSuit.UNKNOWN ? "未识别" : trump.symbol);
             if (CardTemplateRecognizer.bidPanelOnly(image)) return heading;
-            int[] seats = {ScreenRegionMapper.SELF_PLAYED, ScreenRegionMapper.LEFT_PLAYER,
-                    ScreenRegionMapper.TOP_PLAYER, ScreenRegionMapper.RIGHT_PLAYER};
-            String[] labels = {"自己","左侧","对家","右侧"};
             StringBuilder result = new StringBuilder(heading + "    图片  " + image.getWidth() + "×" + image.getHeight());
-            for (int i = 0; i < seats.length; i++) {
-                List<CardMatchResult> cards = reader.readBitmap(image,seats[i]);
-                result.append("\n").append(labels[i]).append("   ")
+            for (Seat seat : Seat.values()) {
+                List<CardMatchResult> cards = reader.readBitmap(image,seat.region);
+                result.append("\n").append(seat.label).append("   ")
                         .append(CardTemplateRecognizer.formatCards(cards))
                         .append("      边缘 ").append(reader.edgeCount());
             }

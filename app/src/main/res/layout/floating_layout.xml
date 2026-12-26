@@ -79,7 +79,7 @@
         android:layout_weight="1"
         android:layout_height="match_parent"
         android:scaleType="fitCenter"
-        android:contentDescription="实时识别区，从左至右为自己、左侧、对家、右侧"
+        android:contentDescription="实时识别区，从左至右为自己、下家（右侧）、对家、上家（左侧）"
         android:visibility="gone" />
 
     <LinearLayout
