@@ -11,8 +11,8 @@ final class CardTemplateMatcher {
     private int[] queue = new int[0];
 
     static byte ink(int r, int g, int b) {
-        if (g < 105 && r > g + 55 && r > b + 45) return 2;
-        return (byte)(Math.max(r, Math.max(g, b)) < 115 ? 1 : 0);
+        if (g < 120 && r > g + 50 && r > b + 45) return 2;
+        return (byte)(Math.max(r, Math.max(g, b)) < 107 ? 1 : 0);
     }
 
     private static final class Box {
@@ -55,37 +55,38 @@ final class CardTemplateMatcher {
                     }
                 }
             }
-            if (box.h() >= min && box.w() >= 2 && end >= 6) boxes.add(box);
+            if (box.h() >= min && (box.w() >= 2 || box.h() >= 8) && end >= 6) boxes.add(box);
         }
         return boxes;
     }
 
-    private static boolean[] shape(byte[] pixels, int stride, Box box) {
-        boolean[] data = new boolean[N*N];
+    // Integrate ink over each normalized cell. A single center pixel can
+    // erase a thin stroke or the valleys of a club after device scaling.
+    private static float[] shape(byte[] pixels, int stride, Box box) {
+        int w = box.w(), h = box.h();
+        float[] data = new float[N*N];
         for (int y = 0; y < N; y++) {
-            int row = box.y + (2*y+1)*box.h()/(2*N);
+            int y0 = y*h, y1 = y0+h;
             for (int x = 0; x < N; x++) {
-                int col = box.x + (2*x+1)*box.w()/(2*N);
-                data[y*N+x] = pixels[row*stride+col] == -box.color;
+                int x0 = x*w, x1 = x0+w, ink = 0;
+                for (int v = y0/N; v*N < y1; v++) {
+                    int dy = Math.min(y1,(v+1)*N) - Math.max(y0,v*N);
+                    int row = (box.y+v)*stride + box.x;
+                    for (int u = x0/N; u*N < x1; u++) {
+                        if (pixels[row+u] == -box.color)
+                            ink += dy*(Math.min(x1,(u+1)*N) - Math.max(x0,u*N));
+                    }
+                }
+                data[y*N+x] = (float)ink/(w*h);
             }
         }
         return data;
     }
 
-    private static double similarity(boolean[] a, boolean[] b) {
-        int n = 0, common = 0;
-        for (int i = 0; i < a.length; i++) {
-            if (a[i]) n++;
-            if (b[i]) n++;
-            if (a[i] && b[i]) common++;
-        }
-        return 2.0*common / Math.max(1, n);
-    }
-
     private static final class Sample {
         String code;
         int color;
-        boolean[] rank, suit;
+        float[] rank, suit;
         float[] word;
     }
 
@@ -110,7 +111,7 @@ final class CardTemplateMatcher {
         return grid;
     }
 
-    private static double wordScore(float[] a, float[] b) {
+    private static double similarity(float[] a, float[] b) {
         double dot=0, aa=0, bb=0;
         for (int i=0; i<a.length; i++) {
             dot+=a[i]*b[i];
@@ -126,10 +127,12 @@ final class CardTemplateMatcher {
             if (one.w()*4 > one.h()) continue;
             for (Box zero : boxes) {
                 int gap = zero.x - one.right;
+                // Tiny captures can reduce the 1 to one column and shorten its ends.
+                int tolerance = Math.max(2, (int)Math.ceil(zero.h()*.15));
                 if (one.color == zero.color && gap > 0 && gap <= one.h()*.28
-                        && Math.abs(one.y-zero.y) <= one.h()*.15
-                        && Math.abs(one.bottom-zero.bottom) <= one.h()*.15
-                        && zero.w() > one.h()*.43 && zero.w() < one.h()*.82) {
+                        && Math.abs(one.y-zero.y) <= tolerance
+                        && Math.abs(one.bottom-zero.bottom) <= tolerance
+                        && zero.w() > zero.h()*.43 && zero.w() < zero.h()*.82) {
                     zero.include(one.x, one.y);
                     zero.include(one.right, one.bottom);
                     break;
@@ -182,7 +185,7 @@ final class CardTemplateMatcher {
                 if (white(rgb[(box.bottom+pad)*w+x])) light++;
             }
             if (light<1.45*box.w()) continue;
-            boolean[] icon=shape(mask,w,box);
+            float[] icon=shape(mask,w,box);
             double best=0, other=0;
             TrumpSuit suit=TrumpSuit.UNKNOWN;
             for (Sample sample : samples) {
@@ -219,8 +222,8 @@ final class CardTemplateMatcher {
                         || Math.abs(suit.x+suit.right-rank.x-rank.right) > rank.h()*.48
                         || suit.h() < rank.h()*.4 || suit.h() > rank.h()*1.05
                         || suit.w() < suit.h()*.68 || suit.w() > suit.h()*1.55) continue;
-                boolean[] a = shape(pixels,w,rank), b = shape(pixels,w,suit);
-                double bestRank = 0, bestSuit = 0, runnerUp = 0;
+                float[] a = shape(pixels,w,rank), b = shape(pixels,w,suit);
+                double bestRank = 0, bestSuit = 0, runnerUp = 0, otherSuit = 0;
                 String face = "", symbol = "";
                 for (Sample s : samples) {
                     if (s.color != rank.color || s.suit == null) continue;
@@ -232,11 +235,13 @@ final class CardTemplateMatcher {
                         bestRank = r;
                     } else if (!face.equals(value)) runnerUp = Math.max(runnerUp,r);
                     if (u > bestSuit) {
+                        if (!s.code.startsWith(symbol)) otherSuit = bestSuit;
                         symbol = s.code.substring(0,1);
                         bestSuit = u;
-                    }
+                    } else if (!s.code.startsWith(symbol)) otherSuit = Math.max(otherSuit,u);
                 }
-                if (bestRank >= .78 && bestRank-runnerUp >= .025 && bestSuit >= .82) {
+                if (bestRank >= .78 && bestRank-runnerUp >= .025
+                        && bestSuit >= .82 && bestSuit-otherSuit >= .014) {
                     String code = symbol + face;
                     double best = Math.min(bestRank,bestSuit);
                     result.add(new CardMatchResult(code,best,rank.x,rank.y,rank.w(),suit.bottom-rank.y+1));
@@ -258,14 +263,14 @@ final class CardTemplateMatcher {
                 pieces++;
                 word.include(next.x,next.y);
                 word.include(next.right,next.bottom);
-                if (word.h()>170*scale || word.h()>10*word.w()) break;
+                if (word.h()>210*scale || word.h()>12*word.w()) break;
             }
-            if (pieces<2 || pieces>6 || word.h()<98*scale || word.h()>170*scale
-                    || word.h()<6.0*word.w() || word.h()>10*word.w()) continue;
+            if (pieces<2 || pieces>6 || word.h()<98*scale || word.h()>210*scale
+                    || word.h()<6.0*word.w() || word.h()>12*word.w()) continue;
             float[] grid=verticalWord(pixels,w,word);
             double score=0;
             for (Sample s : samples) {
-                if (s.word != null) score=Math.max(score,wordScore(grid,s.word));
+                if (s.word != null) score=Math.max(score,similarity(grid,s.word));
             }
             if (score < (word.h()<72 ? .71 : .74)) continue;
             String code = word.color == 2 ? "RJ" : "BJ";

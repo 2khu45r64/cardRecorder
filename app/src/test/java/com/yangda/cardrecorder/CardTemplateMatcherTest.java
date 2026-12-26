@@ -40,8 +40,7 @@ public class CardTemplateMatcherTest {
         }
     }
 
-    @Test public void loadFullDeckAndRecognizeAdjacentCorners() throws Exception {
-        CardTemplateMatcher matcher = new CardTemplateMatcher();
+    private Map<String, Corner> loadDeck(CardTemplateMatcher matcher) throws Exception {
         Map<String, Corner> deck = new HashMap<>();
         File asset = new File("src/main/assets/card_templates.zip");
         try (ZipInputStream zip = new ZipInputStream(new FileInputStream(asset))) {
@@ -56,6 +55,61 @@ public class CardTemplateMatcherTest {
             }
         }
         assertEquals(54,deck.size());
+        return deck;
+    }
+
+    @Test public void thinOneRemainsPartOfTen() throws Exception {
+        CardTemplateMatcher matcher = new CardTemplateMatcher();
+        loadDeck(matcher);
+        // A downscaled red 10. The 1 is one pixel wide and ends two rows early.
+        String[] rows = {
+                "......###...", ".#..######..", ".#..##...##.",
+                ".#.##....##.", ".#.##....##.", ".#.##....##.",
+                ".#.##....##.", ".#.##....##.", ".#.##....##.",
+                ".#..##...##.", ".....#####..", "......###...",
+                "............", "............", "..#.....#...",
+                "#####.#####.", "############", "############",
+                "############", "###########.", ".#########..",
+                "..#######...", "....###....."
+        };
+        byte[] pixels = new byte[12*rows.length];
+        for (int y=0; y<rows.length; y++)
+            for (int x=0; x<12; x++)
+                if (rows[y].charAt(x)=='#') pixels[y*12+x]=2;
+        List<CardMatchResult> cards = matcher.recognize(pixels,12,rows.length,.33);
+        assertEquals(1,cards.size());
+        assertEquals("H10",cards.get(0).cardCode);
+    }
+
+    @Test public void ordinaryCardsAcrossDisplaySizes() throws Exception {
+        CardTemplateMatcher matcher = new CardTemplateMatcher();
+        Map<String, Corner> deck = loadDeck(matcher);
+        for (String code : deck.keySet()) {
+            if (code.equals("BJ") || code.equals("RJ")) continue;
+            Corner image = deck.get(code);
+            for (int width : new int[]{1280, 1920, 2400, 2772}) {
+                double scale = width/2048.0;
+                double factor = scale*(code.equals("S4") ? 187 : 110)/image.h;
+                int w = (int)Math.round(image.w*factor);
+                int h = (int)Math.round(image.h*factor);
+                byte[] scaled = new byte[w*h];
+                for (int y=0; y<h; y++) {
+                    for (int x=0; x<w; x++) {
+                        int row = (2*y+1)*image.h/(2*h);
+                        int col = (2*x+1)*image.w/(2*w);
+                        scaled[y*w+x] = image.mask[row*image.w+col];
+                    }
+                }
+                List<CardMatchResult> cards = matcher.recognize(scaled,w,h,scale);
+                assertEquals(code+" at "+width,1,cards.size());
+                assertEquals("width "+width,code,cards.get(0).cardCode);
+            }
+        }
+    }
+
+    @Test public void loadFullDeckAndRecognizeAdjacentCorners() throws Exception {
+        CardTemplateMatcher matcher = new CardTemplateMatcher();
+        Map<String, Corner> deck = loadDeck(matcher);
         int[] panel = new int[100*80];
         java.util.Arrays.fill(panel,0xffeeeeee);
         assertEquals(TrumpSuit.UNKNOWN,matcher.bidIcon(panel,100,80,1,new byte[panel.length]));
