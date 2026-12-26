@@ -25,10 +25,10 @@ public final class ScreenRegionMapper {
     // Bounds are [left, top, right, bottom] in reference-image pixels.
     private static final float[][] REFERENCE_REGIONS = {
             {370f, 615f, 1678f, 875f}, // Hand
-            {774f, 55f, 1274f, 327f},   // Opposite
-            {302f, 203f, 774f, 510f},   // Left
-            {1274f, 203f, 1746f, 510f}, // Right
-            {774f, 327f, 1274f, 605f}   // Self
+            {744f, 80f, 1294f, 295f},   // Opposite
+            {216f, 248f, 744f, 465f},   // Left
+            {1294f, 248f, 1824f, 465f}, // Right
+            {750f, 380f, 1294f, 605f}   // Self
     };
 
     private ScreenRegionMapper() {
@@ -66,7 +66,7 @@ public final class ScreenRegionMapper {
                 top + 1, actualHeight);
 
         // Some games stretch to a shorter screen instead of letterboxing.
-        if (region == TOP_PLAYER) top = Math.min(top, Math.round(actualHeight * source[1] / REFERENCE_HEIGHT));
+        if (region == TOP_PLAYER || region == LEFT_PLAYER || region == RIGHT_PLAYER) top = Math.min(top, Math.round(actualHeight * source[1] / REFERENCE_HEIGHT));
         return new int[]{left, top, right, bottom};
     }
 

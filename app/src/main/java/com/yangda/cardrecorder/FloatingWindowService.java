@@ -52,6 +52,10 @@ public class FloatingWindowService extends Service {
     private final PlayTracker tracker = new PlayTracker();
     private volatile boolean destroyed;
     private boolean running;
+    // Only accessed on the recognition handler. Shared app bounds can differ from the display.
+    private int captureWidth, captureHeight, frameNumber;
+    private boolean contentVisible = true;
+    private String[] lastRendered;
     private boolean started;
     private MediaProjection.Callback projectionCallback;
     private TextView hiddenToggle;
@@ -82,7 +86,7 @@ public class FloatingWindowService extends Service {
             LAYOUT_TYPE = WindowManager.LayoutParams.TYPE_TOAST;
         }
         int overlayHeight = (int) (48 * getResources().getDisplayMetrics().density);
-        floatWindowLayoutParam = new WindowManager.LayoutParams(mScreenWidth, overlayHeight, LAYOUT_TYPE, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+        floatWindowLayoutParam = new WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, overlayHeight, LAYOUT_TYPE, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
         floatWindowLayoutParam.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         floatWindowLayoutParam.x = 0;
         floatWindowLayoutParam.y = 0;
@@ -126,6 +130,8 @@ public class FloatingWindowService extends Service {
             }
             running = false;
             handler.removeCallbacks(scan);
+            tracker.clearPending();
+            render();
             status("暂停", "继续");
         }));
     }
@@ -219,6 +225,32 @@ public class FloatingWindowService extends Service {
         }
         projectionCallback = new MediaProjection.Callback() {
             @Override
+            public void onCapturedContentResize(int width, int height) {
+                if (destroyed || width <= 0 || height <= 0) return;
+                captureWidth = width;
+                captureHeight = height;
+                if (mVirtualDisplay != null) {
+                    try {
+                        configureCapture();
+                    } catch (RuntimeException e) {
+                        fail("调整失败", e);
+                    }
+                }
+            }
+
+            @Override
+            public void onCapturedContentVisibilityChanged(boolean visible) {
+                if (destroyed) return;
+                contentVisible = visible;
+                emptyFrameCount = 0;
+                if (started) {
+                    tracker.clearPending();
+                    render();
+                    if (running) status(visible ? "等画面" : "窗口不可见", "停止");
+                }
+            }
+
+            @Override
             public void onStop() {
                 Log.w(TAG, "MediaProjection 已停止");
                 if (destroyed) return;
@@ -247,7 +279,7 @@ public class FloatingWindowService extends Service {
         mScreenHeight = metrics.heightPixels;
         mScreenDensity = metrics.densityDpi;
         handler.post(() -> {
-            if (!destroyed && mVirtualDisplay != null) {
+            if (!destroyed && captureWidth == 0 && mVirtualDisplay != null) {
                 try {
                     configureCapture();
                     tracker.clearPending();
@@ -259,7 +291,7 @@ public class FloatingWindowService extends Service {
         // 更新窗口布局
         WindowManager windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         if (windowManager != null) {
-            floatWindowLayoutParam.width = mScreenWidth;
+            floatWindowLayoutParam.width = WindowManager.LayoutParams.MATCH_PARENT;
             floatWindowLayoutParam.height = (int) (48 * getResources().getDisplayMetrics().density);
             floatWindowLayoutParam.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
             if (floatView != null && floatView.getParent() != null) {
@@ -304,7 +336,8 @@ public class FloatingWindowService extends Service {
     private VirtualDisplay mVirtualDisplay;
 
     private void configureCapture() {
-        int w = mScreenWidth, h = mScreenHeight;
+        int w = captureWidth > 0 ? captureWidth : mScreenWidth;
+        int h = captureHeight > 0 ? captureHeight : mScreenHeight;
         if (mImageReader != null && mImageReader.getWidth() == w && mImageReader.getHeight() == h) return;
         ImageReader next = ImageReader.newInstance(w,h,PixelFormat.RGBA_8888,2);
         try {
@@ -323,6 +356,10 @@ public class FloatingWindowService extends Service {
         ImageReader previous = mImageReader;
         mImageReader = next;
         if (previous != null) previous.close();
+        emptyFrameCount = 0;
+        tracker.clearPending();
+        if (started) render();
+        Log.i(TAG, "Capture " + w + "x" + h);
     }
 
     private void status(String message, String button) {
@@ -362,7 +399,9 @@ public class FloatingWindowService extends Service {
     }
 
     private void render() {
-        String[] snapshot = tracker.snapshot();
+        String[] snapshot = tracker.preview();
+        if (java.util.Arrays.equals(lastRendered, snapshot)) return;
+        lastRendered = snapshot;
         mainHandler.post(() -> {
             if (destroyed) return;
             for (int i = 0; i < fields.length; i++) {
@@ -372,29 +411,50 @@ public class FloatingWindowService extends Service {
         });
     }
 
+    private boolean darkFrame(Image frame) {
+        Image.Plane plane = frame.getPlanes()[0];
+        java.nio.ByteBuffer buffer = plane.getBuffer();
+        for (int i = 1; i < 10; i++) {
+            for (int k = 1; k < 7; k++) {
+                int offset = buffer.position() + frame.getHeight()*k/8*plane.getRowStride()
+                        + frame.getWidth()*i/10*plane.getPixelStride();
+                if ((buffer.get(offset)&255) > 20 || (buffer.get(offset+1)&255) > 20
+                        || (buffer.get(offset+2)&255) > 20) return false;
+            }
+        }
+        return true;
+    }
+
     private final Runnable scan = new Runnable() {
         @Override public void run() {
             if (!running || destroyed) return;
             try (Image frame = mImageReader.acquireLatestImage()) {
-                if (frame == null) {
+                if (!contentVisible) {
+                    status("窗口不可见","停止");
+                } else if (frame == null) {
                     if (++emptyFrameCount == 5) {
                         tracker.clearPending();
+                        render();
                         status("无新帧","停止");
                     }
-                } else if (frame.getWidth() <= frame.getHeight()) {
-                    status("请横屏","停止");
+                } else if (frame.getWidth() <= frame.getHeight() || darkFrame(frame)) {
+                    emptyFrameCount = 0;
                     tracker.clearPending();
+                    render();
+                    status((frame.getWidth() <= frame.getHeight() ? "竖屏帧" : "黑画面")
+                            + "\n" + frame.getWidth() + "×" + frame.getHeight(), "停止");
                 } else {
                     emptyFrameCount = 0;
-                    boolean changed = false;
+                    frameNumber = (frameNumber + 1) % 1000;
                     int count = 0;
                     for (int i = 0; i < seats.length; i++) {
                         List<CardMatchResult> cards = recognizer.read(frame,seats[i]);
                         count += cards.size();
-                        changed |= tracker.observe(i, cards.isEmpty() ? null : formatCards(cards));
+                        tracker.observe(i, cards.isEmpty() ? null : formatCards(cards));
                     }
-                    if (changed) render();
-                    status(count == 0 ? "未见牌" : count + "张","停止");
+                    render();
+                    status((count == 0 ? "未见牌" : count + "张") + " " + frameNumber
+                            + "\n" + frame.getWidth() + "×" + frame.getHeight(), "停止");
                 }
             } catch (RuntimeException e) {
                 fail("识别异常",e);

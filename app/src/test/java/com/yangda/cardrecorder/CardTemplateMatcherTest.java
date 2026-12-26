@@ -78,10 +78,13 @@ public class CardTemplateMatcherTest {
     @Test public void ignoreTransientAndRepeatedPlays() {
         PlayTracker tracker = new PlayTracker();
         assertFalse(tracker.observe(0,"♣3"));
+        assertEquals("♣3？",tracker.preview()[0]);
+        assertEquals("空",tracker.snapshot()[0]);
         assertFalse(tracker.observe(1,"♣3"));
         assertFalse(tracker.observe(0,null));
         assertFalse(tracker.observe(0,"♣3"));
         assertTrue(tracker.observe(0,"♣3"));
+        assertEquals("♣3",tracker.preview()[0]);
         assertFalse(tracker.observe(0,"♣3"));
         assertFalse(tracker.observe(0,null));
         assertArrayEquals(new String[]{"♣3","空","空","空"}, tracker.snapshot());

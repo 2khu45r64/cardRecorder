@@ -23,5 +23,16 @@ final class PlayTracker {
         return changed;
     }
 
+    // Give immediate feedback without committing a transient animation as a play.
+    String[] preview() {
+        String[] visible = snapshot();
+        for (int i = 0; i < visible.length; i++) {
+            if (pending[i] != null && !pending[i].equals(confirmed[i])) {
+                visible[i] = pending[i] + "？";
+            }
+        }
+        return visible;
+    }
+
     String[] snapshot() { return confirmed.clone(); }
 }

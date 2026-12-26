@@ -45,6 +45,16 @@
             android:textSize="10sp" />
     </LinearLayout>
 
+    <TextView
+        android:id="@+id/textView"
+        android:layout_width="78dp"
+        android:layout_height="match_parent"
+        android:gravity="center"
+        android:text="待启动"
+        android:textColor="#FF38D66B"
+        android:textSize="10sp"
+        android:maxLines="2" />
+
     <!-- Four player records in a 2-row by 2-column grid. -->
     <GridLayout
         android:layout_width="0dp"
@@ -116,12 +126,4 @@
             android:background="#4438404C" />
     </GridLayout>
 
-    <TextView
-        android:id="@+id/textView"
-        android:layout_width="52dp"
-        android:layout_height="match_parent"
-        android:gravity="center"
-        android:text="●"
-        android:textColor="#FF38D66B"
-        android:textSize="10sp" />
 </LinearLayout>
