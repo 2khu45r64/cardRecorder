@@ -60,7 +60,7 @@ public class FloatingWindowService extends Service {
     private int captureWidth, captureHeight, frameNumber;
     private boolean contentVisible = true;
     private String[] lastRendered;
-    private boolean started;
+    private volatile boolean started;
     private volatile boolean previewEnabled;
     private final int[] thumbnail = new int[228*96];
     private final String[] previewLabels = {"自己", "左侧", "对家", "右侧"};
@@ -145,7 +145,16 @@ public class FloatingWindowService extends Service {
             }
         });
         Button startButton = floatView.findViewById(R.id.startButton);
-        startButton.setOnClickListener(v -> handler.post(() -> begin(true)));
+        floatView.findViewById(R.id.menuButton).setOnClickListener(v ->
+                setControls(floatView.findViewById(R.id.controls).getVisibility() != View.VISIBLE));
+        startButton.setOnClickListener(v -> {
+            if (!started) handler.post(() -> { if (!started) begin(true); });
+            else android.widget.Toast.makeText(this, "长按新局清空四家记录", android.widget.Toast.LENGTH_SHORT).show();
+        });
+        startButton.setOnLongClickListener(v -> {
+            handler.post(() -> begin(true));
+            return true;
+        });
         Button stopButton = floatView.findViewById(R.id.stopButton);
         stopButton.setOnClickListener(v -> handler.post(() -> {
             if (!started) return;
@@ -388,6 +397,12 @@ public class FloatingWindowService extends Service {
         Log.i(TAG, "Capture " + w + "x" + h);
     }
 
+    private void setControls(boolean visible) {
+        if (!visible && previewEnabled) setPreview(false);
+        floatView.findViewById(R.id.controls).setVisibility(visible ? View.VISIBLE : View.GONE);
+        ((Button) floatView.findViewById(R.id.menuButton)).setText(visible ? "折叠" : "菜单");
+    }
+
     private void setPreview(boolean enabled) {
         previewEnabled = enabled;
         ImageView view = floatView.findViewById(R.id.previewImage);
@@ -408,7 +423,16 @@ public class FloatingWindowService extends Service {
         for (int i = 0; i < seats.length; i++) {
             CardTemplateRecognizer.sampleRegion(frame,seats[i],thumbnail,228,96);
             strip.setPixels(thumbnail,0,228,i*232,0,228,96);
-            canvas.drawText(previewLabels[i] + "  " + values[i],i*232+4,116,paint);
+            float x = i*232+4;
+            String prefix = previewLabels[i] + " ";
+            paint.setColor(0xffffffff);
+            canvas.drawText(prefix,x,116,paint);
+            x += paint.measureText(prefix);
+            for (String token : values[i].split(" +")) {
+                paint.setColor(token.startsWith("★") ? CardText.RED : 0xffffffff);
+                canvas.drawText(token,x,116,paint);
+                x += paint.measureText(token + " ");
+            }
         }
         mainHandler.post(() -> {
             if (!destroyed && previewEnabled) {
@@ -439,6 +463,7 @@ public class FloatingWindowService extends Service {
         Log.e(TAG,message,error);
         running = false;
         handler.removeCallbacks(scan);
+        mainHandler.post(() -> { if (!destroyed) setControls(true); });
         status(message, started ? "继续" : "停止");
     }
 
@@ -459,19 +484,24 @@ public class FloatingWindowService extends Service {
         tracker.clearPending();
         emptyFrameCount = 0;
         started = running = true;
+        mainHandler.post(() -> {
+            if (destroyed) return;
+            ((Button) floatView.findViewById(R.id.startButton)).setText("新局");
+            setControls(false);
+        });
         status("等画面","停止");
         handler.post(scan);
     }
 
     private void render() {
-        String[] snapshot = tracker.preview();
+        String[] snapshot = tracker.snapshot();
         if (java.util.Arrays.equals(lastRendered, snapshot)) return;
         lastRendered = snapshot;
         mainHandler.post(() -> {
             if (destroyed) return;
             for (int i = 0; i < fields.length; i++) {
                 TextView field = floatView.findViewById(fields[i]);
-                field.setText(labels[i] + snapshot[i]);
+                field.setText(CardText.styled(labels[i] + snapshot[i],true));
             }
         });
     }
@@ -518,7 +548,7 @@ public class FloatingWindowService extends Service {
                         count += cards.size();
                         String value = cards.isEmpty() ? null : CardTemplateRecognizer.formatCards(cards);
                         if (values != null) values[i] = (value == null ? "空" : value) + "  边缘" + recognizer.edgeCount();
-                        tracker.observe(i, value);
+                        tracker.observe(i, cards);
                     }
                     render();
                     if (values != null) preview(frame,values);

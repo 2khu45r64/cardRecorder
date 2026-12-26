@@ -1,38 +1,62 @@
 package com.yangda.cardrecorder;
 
-import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
-/** Accept two consecutive observations per seat and keep its last play on blank frames. */
+/** One ordered history per seat. A rank and suit identify one card in the deck. */
 final class PlayTracker {
-    private final String[] pending = new String[4];
-    private final String[] confirmed = new String[4];
+    static final int LIMIT = 12;
+    private final List<Map<String, Boolean>> pending = new ArrayList<>();
+    private final List<Map<String, Boolean>> history = new ArrayList<>();
 
-    PlayTracker() { reset(); }
+    PlayTracker() {
+        for (int i=0; i<4; i++) {
+            pending.add(new LinkedHashMap<>());
+            history.add(new LinkedHashMap<>());
+        }
+    }
 
     void reset() {
         clearPending();
-        Arrays.fill(confirmed, "空");
+        for (Map<String, Boolean> row : history) row.clear();
     }
 
-    void clearPending() { Arrays.fill(pending, null); }
-
-    boolean observe(int seat, String play) {
-        boolean changed = play != null && play.equals(pending[seat]) && !play.equals(confirmed[seat]);
-        pending[seat] = play;
-        if (changed) confirmed[seat] = play;
-        return changed;
+    void clearPending() {
+        for (Map<String, Boolean> row : pending) row.clear();
     }
 
-    // Give immediate feedback without committing a transient animation as a play.
-    String[] preview() {
-        String[] visible = snapshot();
-        for (int i = 0; i < visible.length; i++) {
-            if (pending[i] != null && !pending[i].equals(confirmed[i])) {
-                visible[i] = pending[i] + "？";
+    void observe(int seat, List<CardMatchResult> cards) {
+        Map<String, Boolean> previous = pending.get(seat);
+        Map<String, Boolean> row = history.get(seat);
+        Map<String, Boolean> current = new LinkedHashMap<>();
+        for (CardMatchResult card : cards) {
+            String code = card.cardCode;
+            current.put(code,card.star != StarDetector.NONE || Boolean.TRUE.equals(current.get(code)));
+        }
+        for (Map.Entry<String, Boolean> item : current.entrySet()) {
+            String code = item.getKey();
+            if (!previous.containsKey(code)) continue;
+            if (row.containsKey(code) || row.size() < LIMIT) {
+                // A later unobstructed view can reveal a star. Never erase it on a missed frame.
+                row.put(code,item.getValue() || previous.get(code) || Boolean.TRUE.equals(row.get(code)));
             }
         }
-        return visible;
+        pending.set(seat,current);
     }
 
-    String[] snapshot() { return confirmed.clone(); }
+    String[] snapshot() {
+        String[] result = new String[4];
+        for (int seat=0; seat<4; seat++) {
+            StringBuilder text = new StringBuilder();
+            for (Map.Entry<String, Boolean> item : history.get(seat).entrySet()) {
+                if (text.length()>0) text.append(' ');
+                if (item.getValue()) text.append('★');
+                text.append(CardMatchResult.label(item.getKey()));
+            }
+            result[seat] = text.length()==0 ? "空" : text.toString();
+        }
+        return result;
+    }
 }

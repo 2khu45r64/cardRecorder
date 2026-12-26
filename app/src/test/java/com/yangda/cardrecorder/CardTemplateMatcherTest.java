@@ -75,25 +75,96 @@ public class CardTemplateMatcherTest {
         assertEquals("C3",cards.get(1).cardCode);
     }
 
+    private static CardMatchResult card(String code, byte star) {
+        CardMatchResult card = new CardMatchResult(code,0.95,40,5,26,70);
+        card.star = star;
+        return card;
+    }
+
     @Test public void ignoreTransientAndRepeatedPlays() {
         PlayTracker tracker = new PlayTracker();
-        assertFalse(tracker.observe(0,"♣3"));
-        assertEquals("♣3？",tracker.preview()[0]);
+        List<CardMatchResult> three = java.util.Collections.singletonList(card("C3",StarDetector.NONE));
+        tracker.observe(0,three);
+        tracker.observe(0,java.util.Collections.emptyList());
+        tracker.observe(0,three);
         assertEquals("空",tracker.snapshot()[0]);
-        assertFalse(tracker.observe(1,"♣3"));
-        assertFalse(tracker.observe(0,null));
-        assertFalse(tracker.observe(0,"♣3"));
-        assertTrue(tracker.observe(0,"♣3"));
-        assertEquals("♣3",tracker.preview()[0]);
-        assertFalse(tracker.observe(0,"♣3"));
-        assertFalse(tracker.observe(0,null));
-        assertArrayEquals(new String[]{"♣3","空","空","空"}, tracker.snapshot());
-        assertFalse(tracker.observe(0,"♣8"));
+        tracker.observe(0,three);
+        tracker.observe(0,three);
+        assertEquals("♣3",tracker.snapshot()[0]);
         tracker.clearPending();
-        assertFalse(tracker.observe(0,"♣8"));
-        assertTrue(tracker.observe(0,"♣8"));
+        List<CardMatchResult> group = java.util.Arrays.asList(card("C3",StarDetector.YELLOW),
+                card("C8",StarDetector.BLUE),card("H9",StarDetector.NONE));
+        tracker.observe(0,group);
+        tracker.observe(0,group);
+        tracker.observe(0,three);
+        tracker.observe(0,three);
+        tracker.observe(0,java.util.Collections.emptyList());
+        assertArrayEquals(new String[]{"★♣3 ★♣8 ♥9","空","空","空"},tracker.snapshot());
         tracker.reset();
         assertEquals("空",tracker.snapshot()[0]);
+    }
+
+    @Test public void keepTwelvePlaysForEachSeatInOrder() {
+        PlayTracker tracker = new PlayTracker();
+        String[] ranks = "A 9 2 10 Q K J 8 3 4 6 7 5".split(" ");
+        for (int seat=0; seat<4; seat++) {
+            for (String rank : ranks) {
+                List<CardMatchResult> play = java.util.Collections.singletonList(
+                        card("CDHS".charAt(seat)+rank,StarDetector.NONE));
+                tracker.observe(seat,play);
+                tracker.observe(seat,play);
+                tracker.clearPending();
+            }
+        }
+        for (int seat=0; seat<4; seat++) {
+            String[] row = tracker.snapshot()[seat].split(" ");
+            assertEquals(12,row.length);
+            for (int i=0; i<12; i++) assertEquals("♣♦♥♠".charAt(seat)+ranks[i],row[i]);
+        }
+    }
+
+    @Test public void matchBothBadgeColorsOnlyUnderTheirCard() throws Exception {
+        StarDetector detector = new StarDetector();
+        Map<Byte,int[]> images = new HashMap<>();
+        Map<Byte,Integer> widths = new HashMap<>();
+        try (ZipInputStream zip = new ZipInputStream(new FileInputStream("src/main/assets/card_templates.zip"))) {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                String name = entry.getName();
+                if (!name.matches("stars/(blue|yellow)[.]png")) continue;
+                byte kind = name.contains("blue") ? StarDetector.BLUE : StarDetector.YELLOW;
+                PngReader png = new PngReader(zip);
+                png.setShouldCloseStream(false);
+                int w = png.imgInfo.cols, h = png.imgInfo.rows;
+                int[] image = new int[w*h];
+                for (int y=0; y<h; y++) {
+                    int[] row = ((ImageLineInt)png.readRow()).getScanline();
+                    for (int x=0; x<w; x++) {
+                        int i=x*png.imgInfo.channels;
+                        image[y*w+x]=(row[i]<<16)|(row[i+1]<<8)|row[i+2];
+                    }
+                }
+                png.end();
+                detector.add(kind,image,w,h);
+                images.put(kind,image);
+                widths.put(kind,w);
+            }
+        }
+        assertTrue(detector.ready());
+        for (byte kind : images.keySet()) {
+            int[] src = images.get(kind);
+            int w = widths.get(kind), h = src.length/w;
+            byte[] colors = new byte[220*200];
+            for (int y=0; y<29; y++) {
+                for (int x=0; x<29; x++) {
+                    int c=src[y*h/29*w+x*w/29];
+                    colors[(134+y)*220+36+x] = StarDetector.color(c>>16&255,c>>8&255,c&255);
+                }
+            }
+            assertEquals(kind,detector.find(colors,220,200,card("H9",StarDetector.NONE),1));
+            assertEquals(StarDetector.NONE,detector.find(colors,220,200,
+                    new CardMatchResult("C8",1,100,5,26,70),1));
+        }
     }
 
     @Test public void seatsAndHandStaySeparate() {

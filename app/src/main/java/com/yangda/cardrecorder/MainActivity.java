@@ -193,7 +193,7 @@ public class MainActivity extends AppCompatActivity {
             String result = message;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                report.setText(result);
+                report.setText(CardText.styled(result,false));
                 picker.setEnabled(true);
             });
         }, "ScreenshotCheck").start();

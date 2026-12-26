@@ -4,7 +4,7 @@
     <LinearLayout android:orientation="vertical" android:padding="22dp"
         android:layout_width="match_parent" android:layout_height="wrap_content">
         <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="二七王记牌器  1.3" android:textSize="22sp" android:textStyle="bold" />
+            android:text="二七王记牌器  1.4" android:textSize="22sp" android:textStyle="bold" />
         <Button android:id="@+id/init" android:layout_marginTop="14dp"
             android:layout_width="match_parent" android:layout_height="wrap_content"
             android:text="启动实时记牌" />
@@ -31,6 +31,8 @@
                 android:text="保存" />
 
         </LinearLayout>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="每家按出牌顺序保留 12 张。黄星和蓝星牌标红。点击菜单可暂停或预览，长按新局清空四家记录。" />
         <Button android:id="@+id/pickScreenshot" android:layout_marginTop="20dp"
             android:layout_width="match_parent" android:layout_height="wrap_content"
             android:text="选择截图自检" />
