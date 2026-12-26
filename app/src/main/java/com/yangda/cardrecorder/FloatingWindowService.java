@@ -147,19 +147,11 @@ public class FloatingWindowService extends Service {
                 });
             }
         });
-        Button startButton = floatView.findViewById(R.id.startButton);
         floatView.findViewById(R.id.menuButton).setOnClickListener(v ->
                 setControls(floatView.findViewById(R.id.controls).getVisibility() != View.VISIBLE));
-        startButton.setOnClickListener(v -> handler.post(() -> begin(true)));
-        startButton.setOnLongClickListener(v -> {
-            handler.post(() -> begin(true));
-            return true;
-        });
-        Button stopButton = floatView.findViewById(R.id.stopButton);
-        stopButton.setOnClickListener(v -> handler.post(() -> {
-            if (!started) return;
+        floatView.findViewById(R.id.runButton).setOnClickListener(v -> handler.post(() -> {
             if (!running) {
-                begin(false);
+                begin();
                 return;
             }
             running = false;
@@ -283,7 +275,7 @@ public class FloatingWindowService extends Service {
                 if (started) {
                     clearPending();
                     render();
-                    if (running) status(visible ? "等画面" : "窗口不可见", "停止");
+                    if (running) status(visible ? "等画面" : "窗口不可见", "暂停");
                 }
             }
 
@@ -458,7 +450,7 @@ public class FloatingWindowService extends Service {
                 ((ImageView) floatView.findViewById(R.id.previewImage)).setImageDrawable(null);
             }
             ((TextView) floatView.findViewById(R.id.textView)).setText(message);
-            ((TextView) floatView.findViewById(R.id.stopButton)).setText(button);
+            ((TextView) floatView.findViewById(R.id.runButton)).setText(button);
         });
     }
 
@@ -467,10 +459,10 @@ public class FloatingWindowService extends Service {
         running = false;
         handler.removeCallbacks(scan);
         mainHandler.post(() -> { if (!destroyed) setControls(true); });
-        status(message, started ? "继续" : "停止");
+        status(message, started ? "继续" : "开始");
     }
 
-    private void begin(boolean reset) {
+    private void begin() {
         if (destroyed || mMediaProjection == null) return;
         handler.removeCallbacks(scan);
         try {
@@ -480,22 +472,15 @@ public class FloatingWindowService extends Service {
             fail(recognizer == null ? "模板错误" : "截屏失败", e);
             return;
         }
-        if (reset) {
-            if (started) tracker.manualReset();
-            else tracker.reset();
-            deals.reset();
-            bid.reset();
-            render();
-        }
+        if (!started) render();
         clearPending();
         emptyFrameCount = 0;
         started = running = true;
         mainHandler.post(() -> {
             if (destroyed) return;
-            ((Button) floatView.findViewById(R.id.startButton)).setText("新局");
             setControls(false);
         });
-        status("等画面","停止");
+        status("等画面","暂停");
         handler.post(scan);
     }
 
@@ -568,19 +553,19 @@ public class FloatingWindowService extends Service {
             long tick = android.os.SystemClock.uptimeMillis();
             try (Image frame = mImageReader.acquireLatestImage()) {
                 if (!contentVisible) {
-                    status("窗口不可见","停止");
+                    status("窗口不可见","暂停");
                 } else if (frame == null) {
                     if (++emptyFrameCount == 5) {
                         clearPending();
                         render();
-                        status("无新帧","停止");
+                        status("无新帧","暂停");
                     }
                 } else if (frame.getWidth() <= frame.getHeight() || darkFrame(frame)) {
                     emptyFrameCount = 0;
                     clearPending();
                     render();
                     status((frame.getWidth() <= frame.getHeight() ? "竖屏帧" : "黑画面")
-                            + "\n" + frame.getWidth() + "×" + frame.getHeight(), "停止");
+                            + "\n" + frame.getWidth() + "×" + frame.getHeight(), "暂停");
                 } else {
                     emptyFrameCount = 0;
                     frameNumber = (frameNumber + 1) % 1000;
@@ -601,7 +586,7 @@ public class FloatingWindowService extends Service {
                     render();
                     if (values != null) preview(frame,values);
                     status((count == 0 ? "未见牌" : count + "张") + " " + frameNumber
-                            + "\n" + frame.getWidth() + "×" + frame.getHeight(), "停止", true);
+                            + "\n" + frame.getWidth() + "×" + frame.getHeight(), "暂停", true);
                 }
             } catch (RuntimeException e) {
                 fail("识别异常",e);

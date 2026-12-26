@@ -11,8 +11,8 @@ android {
         minSdk 26
         targetSdk 33
         manifestPlaceholders = [recorderLabel: '@string/app_name']
-        versionCode 10
-        versionName "1.9"
+        versionCode 11
+        versionName "1.10"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -25,7 +25,7 @@ android {
             if (project.hasProperty('isolatedTest')) {
                 applicationIdSuffix '.mobiletest16'
                 versionNameSuffix '-mobiletest'
-                manifestPlaceholders = [recorderLabel: '二七王测试版 1.9']
+                manifestPlaceholders = [recorderLabel: '二七王测试版 1.10']
             }
         }
         release {

@@ -51,16 +51,14 @@ public class DealDetectorTest {
         assertFalse(detector.observe(cards('D',11),0));
     }
 
-    @Test public void manualResetDoesNotRecountCardsStillOnTable() {
+    @Test public void pauseDoesNotResetHistoryOrConfirmStaleCards() {
         PlayTracker tracker = new PlayTracker();
         for (int i=0; i<2; i++) tracker.observe(2,cards('S',2));
-        tracker.manualReset();
-        for (int i=0; i<4; i++) tracker.observe(2,cards('S',2));
-        assertEquals("空",tracker.snapshot()[2]);
-        tracker.observe(2,Collections.emptyList());
-        tracker.observe(2,Collections.emptyList());
-        tracker.observe(2,cards('S',1));
-        tracker.observe(2,cards('S',1));
-        assertEquals("♠A",tracker.snapshot()[2]);
+        tracker.observe(2,cards('D',1));
+        tracker.clearPending();
+        tracker.observe(2,cards('D',1));
+        assertEquals("♠A ♠2",tracker.snapshot()[2]);
+        tracker.observe(2,cards('D',1));
+        assertEquals("♠A ♠2 ♦A",tracker.snapshot()[2]);
     }
 }
