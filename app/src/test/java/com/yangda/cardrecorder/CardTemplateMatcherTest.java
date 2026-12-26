@@ -56,6 +56,23 @@ public class CardTemplateMatcherTest {
             }
         }
         assertEquals(54,deck.size());
+        int[] panel = new int[100*80];
+        java.util.Arrays.fill(panel,0xffeeeeee);
+        assertEquals(TrumpSuit.UNKNOWN,matcher.bidIcon(panel,100,80,1,new byte[panel.length]));
+        // Place a single scaled suit silhouette on a white panel, with no rank.
+        for (String code : new String[]{"C3","D3","H3","S3"}) {
+            Corner corner = deck.get(code);
+            java.util.Arrays.fill(panel,0xffeeeeee);
+            int top = corner.h/2;
+            for (int y=0; y<48; y++) {
+                for (int x=0; x<66; x++) {
+                    byte color = corner.mask[(top+y*(corner.h-top)/48)*corner.w+x*corner.w/66];
+                    if (color!=0) panel[(y+12)*100+x+16]=color==1 ? 0xff181818 : 0xfff44840;
+                }
+            }
+            assertEquals(code,TrumpSuit.fromCode(code.charAt(0)),
+                    matcher.bidIcon(panel,100,80,1,new byte[panel.length]));
+        }
         for (String code : deck.keySet()) {
             Corner image = deck.get(code);
             int w = image.w, h = image.h;
@@ -75,15 +92,14 @@ public class CardTemplateMatcherTest {
         assertEquals("C3",cards.get(1).cardCode);
     }
 
-    private static CardMatchResult card(String code, byte star) {
+    private static CardMatchResult card(String code) {
         CardMatchResult card = new CardMatchResult(code,0.95,40,5,26,70);
-        card.star = star;
         return card;
     }
 
     @Test public void ignoreTransientAndRepeatedPlays() {
         PlayTracker tracker = new PlayTracker();
-        List<CardMatchResult> three = java.util.Collections.singletonList(card("C3",StarDetector.NONE));
+        List<CardMatchResult> three = java.util.Collections.singletonList(card("C3"));
         tracker.observe(0,three);
         tracker.observe(0,java.util.Collections.emptyList());
         tracker.observe(0,three);
@@ -92,14 +108,14 @@ public class CardTemplateMatcherTest {
         tracker.observe(0,three);
         assertEquals("♣3",tracker.snapshot()[0]);
         tracker.clearPending();
-        List<CardMatchResult> group = java.util.Arrays.asList(card("C3",StarDetector.YELLOW),
-                card("C8",StarDetector.BLUE),card("H9",StarDetector.NONE));
+        List<CardMatchResult> group = java.util.Arrays.asList(card("C3"),
+                card("C8"),card("H9"));
         tracker.observe(0,group);
         tracker.observe(0,group);
         tracker.observe(0,three);
         tracker.observe(0,three);
         tracker.observe(0,java.util.Collections.emptyList());
-        assertArrayEquals(new String[]{"★♣3 ★♣8 ♥9","空","空","空"},tracker.snapshot());
+        assertArrayEquals(new String[]{"♣3 ♣8 ♥9","空","空","空"},tracker.snapshot());
         tracker.reset();
         assertEquals("空",tracker.snapshot()[0]);
     }
@@ -110,7 +126,7 @@ public class CardTemplateMatcherTest {
         for (int seat=0; seat<4; seat++) {
             for (String rank : ranks) {
                 List<CardMatchResult> play = java.util.Collections.singletonList(
-                        card("CDHS".charAt(seat)+rank,StarDetector.NONE));
+                        card("CDHS".charAt(seat)+rank));
                 tracker.observe(seat,play);
                 tracker.observe(seat,play);
                 tracker.clearPending();
@@ -123,48 +139,36 @@ public class CardTemplateMatcherTest {
         }
     }
 
-    @Test public void matchBothBadgeColorsOnlyUnderTheirCard() throws Exception {
-        StarDetector detector = new StarDetector();
-        Map<Byte,int[]> images = new HashMap<>();
-        Map<Byte,Integer> widths = new HashMap<>();
-        try (ZipInputStream zip = new ZipInputStream(new FileInputStream("src/main/assets/card_templates.zip"))) {
-            ZipEntry entry;
-            while ((entry = zip.getNextEntry()) != null) {
-                String name = entry.getName();
-                if (!name.matches("stars/(blue|yellow)[.]png")) continue;
-                byte kind = name.contains("blue") ? StarDetector.BLUE : StarDetector.YELLOW;
-                PngReader png = new PngReader(zip);
-                png.setShouldCloseStream(false);
-                int w = png.imgInfo.cols, h = png.imgInfo.rows;
-                int[] image = new int[w*h];
-                for (int y=0; y<h; y++) {
-                    int[] row = ((ImageLineInt)png.readRow()).getScanline();
-                    for (int x=0; x<w; x++) {
-                        int i=x*png.imgInfo.channels;
-                        image[y*w+x]=(row[i]<<16)|(row[i+1]<<8)|row[i+2];
-                    }
-                }
-                png.end();
-                detector.add(kind,image,w,h);
-                images.put(kind,image);
-                widths.put(kind,w);
-            }
-        }
-        assertTrue(detector.ready());
-        for (byte kind : images.keySet()) {
-            int[] src = images.get(kind);
-            int w = widths.get(kind), h = src.length/w;
-            byte[] colors = new byte[220*200];
-            for (int y=0; y<29; y++) {
-                for (int x=0; x<29; x++) {
-                    int c=src[y*h/29*w+x*w/29];
-                    colors[(134+y)*220+36+x] = StarDetector.color(c>>16&255,c>>8&255,c&255);
+    @Test public void everySuitAndBothJokersFollowTheBid() {
+        for (TrumpSuit trump : TrumpSuit.values()) {
+            int count = 0;
+            for (char suit : "CDHS".toCharArray()) {
+                for (String rank : "A 2 3 4 5 6 7 8 9 10 J Q K".split(" ")) {
+                    boolean red = trump.highlights(CardMatchResult.label(suit+rank));
+                    assertEquals(TrumpSuit.fromCode(suit)==trump || rank.equals("2") || rank.equals("7"),red);
+                    if (red) count++;
                 }
             }
-            assertEquals(kind,detector.find(colors,220,200,card("H9",StarDetector.NONE),1));
-            assertEquals(StarDetector.NONE,detector.find(colors,220,200,
-                    new CardMatchResult("C8",1,100,5,26,70),1));
+            assertTrue(trump.highlights(CardMatchResult.label("BJ")));
+            assertTrue(trump.highlights(CardMatchResult.label("RJ")));
+            assertEquals(trump==TrumpSuit.UNKNOWN ? 8 : 19,count);
+            assertFalse(trump.highlights("边缘72"));
         }
+    }
+
+    @Test public void bidMustStabilizeAndSurvivesOcclusion() {
+        TrumpSuit.State state = new TrumpSuit.State();
+        state.observe(TrumpSuit.DIAMOND);
+        assertEquals(TrumpSuit.UNKNOWN,state.current());
+        state.observe(TrumpSuit.DIAMOND);
+        state.observe(TrumpSuit.HEART);
+        state.observe(TrumpSuit.UNKNOWN);
+        assertEquals(TrumpSuit.DIAMOND,state.current());
+        state.observe(TrumpSuit.SPADE);
+        state.observe(TrumpSuit.SPADE);
+        assertEquals(TrumpSuit.SPADE,state.current());
+        state.reset();
+        assertEquals(TrumpSuit.UNKNOWN,state.current());
     }
 
     @Test public void seatsAndHandStaySeparate() {

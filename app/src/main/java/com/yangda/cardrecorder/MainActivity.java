@@ -139,7 +139,7 @@ public class MainActivity extends AppCompatActivity {
     MediaProjectionManager mediaProjectionManager;
     private static final int PICK_SCREENSHOT = 19;
 
-    private String checkScreenshot(Uri uri) throws IOException {
+    private CharSequence checkScreenshot(Uri uri) throws IOException {
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inJustDecodeBounds = true;
         try (InputStream in = getContentResolver().openInputStream(uri)) {
@@ -161,17 +161,20 @@ public class MainActivity extends AppCompatActivity {
         if (image == null) return "读取失败，请选择原始截图";
         try {
             CardTemplateRecognizer reader = new CardTemplateRecognizer(getApplicationContext());
+            TrumpSuit trump = reader.bid(image);
+            String heading = "主花色  " + (trump == TrumpSuit.UNKNOWN ? "未识别" : trump.symbol);
+            if (CardTemplateRecognizer.bidPanelOnly(image)) return heading;
             int[] seats = {ScreenRegionMapper.SELF_PLAYED, ScreenRegionMapper.LEFT_PLAYER,
                     ScreenRegionMapper.TOP_PLAYER, ScreenRegionMapper.RIGHT_PLAYER};
             String[] labels = {"自己","左侧","对家","右侧"};
-            StringBuilder result = new StringBuilder("图片  " + image.getWidth() + "×" + image.getHeight());
+            StringBuilder result = new StringBuilder(heading + "    图片  " + image.getWidth() + "×" + image.getHeight());
             for (int i = 0; i < seats.length; i++) {
                 List<CardMatchResult> cards = reader.readBitmap(image,seats[i]);
                 result.append("\n").append(labels[i]).append("   ")
                         .append(CardTemplateRecognizer.formatCards(cards))
                         .append("      边缘 ").append(reader.edgeCount());
             }
-            return result.toString();
+            return CardText.styled(result.toString(),trump);
         } finally {
             image.recycle();
         }
@@ -183,17 +186,17 @@ public class MainActivity extends AppCompatActivity {
         picker.setEnabled(false);
         report.setText("正在读取截图…");
         new Thread(() -> {
-            String message;
+            CharSequence message;
             try {
                 message = checkScreenshot(uri);
             } catch (Exception e) {
                 Log.e(TAG, "截图自检失败", e);
                 message = "自检失败：" + e.getClass().getSimpleName();
             }
-            String result = message;
+            CharSequence result = message;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                report.setText(CardText.styled(result,false));
+                report.setText(result);
                 picker.setEnabled(true);
             });
         }, "ScreenshotCheck").start();

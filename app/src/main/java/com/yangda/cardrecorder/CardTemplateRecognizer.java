@@ -13,11 +13,10 @@ import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
-/** Owned by the capture thread. Only the four play areas are read from each frame. */
+/** Owned by the capture thread. Only the bid icon and four play areas are read from each frame. */
 final class CardTemplateRecognizer {
     private final CardTemplateMatcher matcher = new CardTemplateMatcher();
-    private final StarDetector stars = new StarDetector();
-    private byte[] colors = new byte[0];
+    private int[] bidPixels = new int[0];
     private byte[] pixels = new byte[0];
 
     CardTemplateRecognizer(Context context) throws IOException {
@@ -26,19 +25,6 @@ final class CardTemplateRecognizer {
             ZipEntry entry;
             while ((entry = zip.getNextEntry()) != null) {
                 String name = entry.getName();
-                if (name.equals("stars/yellow.png") || name.equals("stars/blue.png")) {
-                    Bitmap icon = BitmapFactory.decodeStream(zip);
-                    if (icon == null) throw new IOException("Cannot decode " + name);
-                    try {
-                        int w = icon.getWidth(), h = icon.getHeight();
-                        int[] rgb = new int[w*h];
-                        icon.getPixels(rgb,0,w,0,0,w,h);
-                        stars.add(name.equals("stars/yellow.png") ? StarDetector.YELLOW : StarDetector.BLUE,rgb,w,h);
-                    } finally {
-                        icon.recycle();
-                    }
-                    continue;
-                }
                 if (!name.startsWith("cards/") || !name.endsWith(".png")) continue;
                 String code = name.substring(6,name.length()-4);
                 if (!code.matches("[CDHS](10|[2-9JQKA])|[BR]J") || !codes.add(code))
@@ -62,7 +48,6 @@ final class CardTemplateRecognizer {
                 }
             }
         }
-        if (!stars.ready()) throw new IOException("Missing star templates");
         if (codes.size() != 54) throw new IOException("Loaded " + codes.size() + "/54");
     }
 
@@ -88,7 +73,6 @@ final class CardTemplateRecognizer {
         int w = bounds[2]-bounds[0], h = bounds[3]-bounds[1];
         if (pixels.length < w*h) {
             pixels = new byte[w*h];
-            colors = new byte[w*h];
         }
         Image.Plane plane = image.getPlanes()[0];
         ByteBuffer src = plane.getBuffer();
@@ -103,11 +87,10 @@ final class CardTemplateRecognizer {
                 last = green;
                 int red = src.get(offset)&255, blue = src.get(offset+2)&255;
                 pixels[y*w+x] = CardTemplateMatcher.ink(red,green,blue);
-                colors[y*w+x] = StarDetector.color(red,green,blue);
             }
         }
         edgeCount = edges;
-        return detect(w,h,ScreenRegionMapper.scale(image.getWidth(),image.getHeight()));
+        return matcher.recognize(pixels,w,h,ScreenRegionMapper.scale(image.getWidth(),image.getHeight()));
     }
 
     // Raw horizontal contrast transitions, before thumbnail scaling. Not a card count.
@@ -119,7 +102,6 @@ final class CardTemplateRecognizer {
         int w = bounds[2]-bounds[0], h = bounds[3]-bounds[1];
         if (pixels.length < w*h) {
             pixels = new byte[w*h];
-            colors = new byte[w*h];
         }
         int[] row = new int[w];
         edgeCount = 0;
@@ -131,16 +113,56 @@ final class CardTemplateRecognizer {
                 if (x > 0 && Math.abs(last-green) >= 48) edgeCount++;
                 last = green;
                 pixels[y*w+x] = CardTemplateMatcher.ink(c>>16&255,green,c&255);
-                colors[y*w+x] = StarDetector.color(c>>16&255,green,c&255);
             }
         }
-        return detect(w,h,ScreenRegionMapper.scale(image.getWidth(),image.getHeight()));
+        return matcher.recognize(pixels,w,h,ScreenRegionMapper.scale(image.getWidth(),image.getHeight()));
     }
 
-    private List<CardMatchResult> detect(int w, int h, double scale) {
-        List<CardMatchResult> cards = matcher.recognize(pixels,w,h,scale);
-        for (CardMatchResult card : cards) card.star = stars.find(colors,w,h,card,scale);
-        return cards;
+    TrumpSuit bid(Image frame) {
+        return bid(frame,null,frame.getWidth(),frame.getHeight());
+    }
+
+    TrumpSuit bid(Bitmap image) {
+        return bid(null,image,image.getWidth(),image.getHeight());
+    }
+
+    static boolean bidPanelOnly(Bitmap image) {
+        return image.getWidth() > 3.0 * image.getHeight() && image.getHeight() <= 500;
+    }
+
+    private TrumpSuit bid(Image frame, Bitmap image, int width, int height) {
+        double scale=ScreenRegionMapper.scale(width,height);
+        // Full-screen and centered letterbox layouts, both measured from the bid panel.
+        int x0=(int)Math.round(Math.min(width*0.2856,width/2.0-439*scale)-76*scale);
+        int y0=(int)Math.round(Math.min(height*0.068,height/2.0-408*scale)-46*scale);
+        int x1=(int)Math.round(Math.max(width*0.2856,width/2.0-439*scale)+76*scale);
+        int y1=(int)Math.round(Math.max(height*0.068,height/2.0-408*scale)+46*scale);
+        if (image!=null && bidPanelOnly(image)) {
+            // A cropped scoreboard has no screen reference. Search the right half of the panel.
+            scale=height/235.0;
+            x0=width/2;
+            y0=0;
+            x1=width;
+            y1=height*2/3;
+        }
+        x0=Math.max(0,x0);
+        y0=Math.max(0,y0);
+        int w=Math.min(width,x1)-x0, h=Math.min(height,y1)-y0;
+        if (w<8 || h<8) return TrumpSuit.UNKNOWN;
+        if (bidPixels.length<w*h) bidPixels=new int[w*h];
+        if (pixels.length<w*h) pixels=new byte[w*h];
+        if (image!=null) image.getPixels(bidPixels,0,w,x0,y0,w,h);
+        else {
+            Image.Plane plane=frame.getPlanes()[0];
+            ByteBuffer src=plane.getBuffer();
+            int step=plane.getPixelStride();
+            for (int y=0; y<h; y++) {
+                int offset=src.position()+(y0+y)*plane.getRowStride()+x0*step;
+                for (int x=0; x<w; x++,offset+=step)
+                    bidPixels[y*w+x]=((src.get(offset)&255)<<16)|((src.get(offset+1)&255)<<8)|(src.get(offset+2)&255);
+            }
+        }
+        return matcher.bidIcon(bidPixels,w,h,scale,pixels);
     }
 
     static String formatCards(List<CardMatchResult> matches) {
@@ -148,7 +170,6 @@ final class CardTemplateRecognizer {
         StringBuilder result = new StringBuilder();
         for (CardMatchResult match : matches) {
             if (result.length() > 0) result.append(" ");
-            if (match.star != StarDetector.NONE) result.append('★');
             result.append(CardMatchResult.label(match.cardCode));
         }
         return result.toString();

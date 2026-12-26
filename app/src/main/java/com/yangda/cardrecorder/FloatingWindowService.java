@@ -53,6 +53,8 @@ public class FloatingWindowService extends Service {
             ScreenRegionMapper.TOP_PLAYER, ScreenRegionMapper.RIGHT_PLAYER};
     private final String[] labels = {"自己：", "下家：", "对家：", "上家："};
     private final int[] fields = {R.id.player1, R.id.player2, R.id.player3, R.id.player4};
+    private final TrumpSuit.State bid = new TrumpSuit.State();
+    private TrumpSuit lastRenderedSuit;
     private final PlayTracker tracker = new PlayTracker();
     private volatile boolean destroyed;
     private boolean running;
@@ -164,7 +166,7 @@ public class FloatingWindowService extends Service {
             }
             running = false;
             handler.removeCallbacks(scan);
-            tracker.clearPending();
+            clearPending();
             render();
             status("暂停", "继续");
         }));
@@ -279,7 +281,7 @@ public class FloatingWindowService extends Service {
                 contentVisible = visible;
                 emptyFrameCount = 0;
                 if (started) {
-                    tracker.clearPending();
+                    clearPending();
                     render();
                     if (running) status(visible ? "等画面" : "窗口不可见", "停止");
                 }
@@ -317,7 +319,7 @@ public class FloatingWindowService extends Service {
             if (!destroyed && captureWidth == 0 && mVirtualDisplay != null) {
                 try {
                     configureCapture();
-                    tracker.clearPending();
+                    clearPending();
                 } catch (RuntimeException e) {
                     fail("旋转失败", e);
                 }
@@ -392,7 +394,7 @@ public class FloatingWindowService extends Service {
         mImageReader = next;
         if (previous != null) previous.close();
         emptyFrameCount = 0;
-        tracker.clearPending();
+        clearPending();
         if (started) render();
         Log.i(TAG, "Capture " + w + "x" + h);
     }
@@ -429,7 +431,7 @@ public class FloatingWindowService extends Service {
             canvas.drawText(prefix,x,116,paint);
             x += paint.measureText(prefix);
             for (String token : values[i].split(" +")) {
-                paint.setColor(token.startsWith("★") ? CardText.RED : 0xffffffff);
+                paint.setColor(bid.current().highlights(token) ? CardText.RED : 0xffffffff);
                 canvas.drawText(token,x,116,paint);
                 x += paint.measureText(token + " ");
             }
@@ -479,9 +481,10 @@ public class FloatingWindowService extends Service {
         }
         if (reset) {
             tracker.reset();
+            bid.reset();
             render();
         }
-        tracker.clearPending();
+        clearPending();
         emptyFrameCount = 0;
         started = running = true;
         mainHandler.post(() -> {
@@ -493,15 +496,24 @@ public class FloatingWindowService extends Service {
         handler.post(scan);
     }
 
+    private void clearPending() {
+        tracker.clearPending();
+        bid.observe(TrumpSuit.UNKNOWN);
+    }
+
     private void render() {
         String[] snapshot = tracker.snapshot();
-        if (java.util.Arrays.equals(lastRendered, snapshot)) return;
+        TrumpSuit suit = bid.current();
+        if (suit == lastRenderedSuit && java.util.Arrays.equals(lastRendered, snapshot)) return;
+        lastRenderedSuit = suit;
         lastRendered = snapshot;
         mainHandler.post(() -> {
             if (destroyed) return;
+            TextView indicator = floatView.findViewById(R.id.trump);
+            indicator.setText("主" + suit.symbol);
             for (int i = 0; i < fields.length; i++) {
                 TextView field = floatView.findViewById(fields[i]);
-                field.setText(CardText.styled(labels[i] + snapshot[i],true));
+                field.setText(CardText.styled(labels[i] + snapshot[i],suit));
             }
         });
     }
@@ -528,19 +540,20 @@ public class FloatingWindowService extends Service {
                     status("窗口不可见","停止");
                 } else if (frame == null) {
                     if (++emptyFrameCount == 5) {
-                        tracker.clearPending();
+                        clearPending();
                         render();
                         status("无新帧","停止");
                     }
                 } else if (frame.getWidth() <= frame.getHeight() || darkFrame(frame)) {
                     emptyFrameCount = 0;
-                    tracker.clearPending();
+                    clearPending();
                     render();
                     status((frame.getWidth() <= frame.getHeight() ? "竖屏帧" : "黑画面")
                             + "\n" + frame.getWidth() + "×" + frame.getHeight(), "停止");
                 } else {
                     emptyFrameCount = 0;
                     frameNumber = (frameNumber + 1) % 1000;
+                    bid.observe(recognizer.bid(frame));
                     int count = 0;
                     String[] values = previewEnabled ? new String[seats.length] : null;
                     for (int i = 0; i < seats.length; i++) {

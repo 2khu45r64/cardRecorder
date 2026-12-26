@@ -130,6 +130,49 @@ final class CardTemplateMatcher {
         samples.add(s);
     }
 
+    // Reuse the deck's suit silhouettes, independent of rank and badge art.
+    TrumpSuit bidIcon(int[] rgb, int w, int h, double scale, byte[] mask) {
+        for (int i=0; i<w*h; i++) {
+            int c=rgb[i], r=c>>16&255, g=c>>8&255, b=c&255;
+            mask[i] = (byte)(r-g>50 && r-b>50 && g<185 ? 2 :
+                    Math.max(r,Math.max(g,b))<126 ? 1 : 0);
+        }
+        TrumpSuit found = TrumpSuit.UNKNOWN;
+        for (Box box : components(mask,w,h,Math.max(5,(int)(17*scale)))) {
+            if (box.w()<17*scale || box.w()>46*scale || box.h()>44*scale
+                    || box.w()<box.h()*.68 || box.w()>box.h()*1.48) continue;
+            // Require light card stock above and below the icon to reject text and controls.
+            int pad=Math.max(2,(int)Math.round(5*scale)), light=0;
+            if (box.y<pad || box.bottom+pad>=h) continue;
+            for (int x=box.x; x<=box.right; x++) {
+                if (white(rgb[(box.y-pad)*w+x])) light++;
+                if (white(rgb[(box.bottom+pad)*w+x])) light++;
+            }
+            if (light<1.45*box.w()) continue;
+            boolean[] icon=shape(mask,w,box);
+            double best=0, other=0;
+            TrumpSuit suit=TrumpSuit.UNKNOWN;
+            for (Sample sample : samples) {
+                if (sample.suit==null || sample.color!=box.color) continue;
+                double score=similarity(icon,sample.suit);
+                TrumpSuit candidate=TrumpSuit.fromCode(sample.code.charAt(0));
+                if (score>best) {
+                    if (candidate!=suit) other=best;
+                    best=score;
+                    suit=candidate;
+                } else if (candidate!=suit) other=Math.max(other,score);
+            }
+            if (best<.79 || best-other<.025) continue;
+            if (found!=TrumpSuit.UNKNOWN && found!=suit) return TrumpSuit.UNKNOWN;
+            found=suit;
+        }
+        return found;
+    }
+
+    private static boolean white(int rgb) {
+        return (rgb>>16&255)>155 && (rgb>>8&255)>155 && (rgb&255)>155;
+    }
+
     List<CardMatchResult> recognize(byte[] pixels, int w, int h, double scale) {
         List<Box> boxes = components(pixels, w, h, Math.max(4, (int)(9*scale)));
         mergeTen(boxes);

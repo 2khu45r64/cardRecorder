@@ -5,7 +5,6 @@ package com.yangda.cardrecorder;
  */
 public final class CardMatchResult {
     public final String cardCode;
-    byte star = StarDetector.NONE;
 
     static String label(String code) {
         if ("BJ".equals(code)) return "大王";

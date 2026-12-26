@@ -27,6 +27,15 @@
         android:text="折叠"
         android:textSize="10sp" />
 
+    <TextView
+        android:id="@+id/trump"
+        android:layout_width="32dp"
+        android:layout_height="match_parent"
+        android:gravity="center"
+        android:textColor="#FFFFD57A"
+        android:textSize="13dp"
+        android:text="主—" />
+
     <LinearLayout
         android:id="@+id/controls"
         android:layout_width="wrap_content"
